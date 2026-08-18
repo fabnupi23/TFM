@@ -1,0 +1,2 @@
+accuracy,precision,recall,f1,confusion_matrix,false_positive_rate,roc_auc,pr_auc,mean_reconstruction_error,threshold,avg_latency_ms
+0.675,1.0,0.35,0.5185185185185185,"[[100, 0], [65, 35]]",0.0,1.0,1.0,0.0016125071560963988,0.00047219102270901203,39.680976000381634

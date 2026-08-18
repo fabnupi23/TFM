@@ -1,0 +1,44 @@
+{
+  "model": "IsolationForest",
+  "baseline": "Z-Score",
+  "isolation_forest": {
+    "accuracy": 0.9018181818181819,
+    "precision": 0.3157894736842105,
+    "recall": 0.9230769230769231,
+    "f1": 0.47058823529411764,
+    "confusion_matrix": [
+      [
+        944,
+        104
+      ],
+      [
+        4,
+        48
+      ]
+    ],
+    "false_positive_rate": 0.09923664122137404,
+    "roc_auc": 0.9701445977686436,
+    "pr_auc": 0.7709355599981706,
+    "avg_latency_ms": 3.9166110008955
+  },
+  "baseline_zscore": {
+    "accuracy": 0.9481818181818182,
+    "precision": 0.47706422018348627,
+    "recall": 1.0,
+    "f1": 0.6459627329192547,
+    "confusion_matrix": [
+      [
+        991,
+        57
+      ],
+      [
+        0,
+        52
+      ]
+    ],
+    "false_positive_rate": 0.05438931297709924,
+    "roc_auc": 1.0,
+    "pr_auc": 1.0000000000000002,
+    "avg_latency_ms": 0.007093001622706652
+  }
+}

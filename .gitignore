@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+data/predictions.db
+artifacts/models/*.joblib
+artifacts/models/*.keras
+artifacts/logs/
+*.egg-info/
+dist/
+build/
+.vscode/
+.idea/

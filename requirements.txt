@@ -1,0 +1,15 @@
+numpy
+pandas
+scikit-learn
+joblib
+matplotlib
+pillow
+tensorflow
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic
+streamlit
+requests
+pytest
+httpx
