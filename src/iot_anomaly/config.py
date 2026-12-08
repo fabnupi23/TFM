@@ -9,7 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -61,6 +61,19 @@ class Settings(BaseSettings):
     max_upload_bytes: int = Field(default=2 * 1024 * 1024, gt=0)
     api_url: str = "http://127.0.0.1:8000"
     log_level: str = "INFO"
+
+    @field_validator("api_key", mode="before")
+    @classmethod
+    def _blank_api_key_means_disabled(cls, value: object) -> object:
+        """``IOT_API_KEY=`` (blank) must disable admin endpoints, not accept an empty key."""
+        if value is None:
+            return None
+        raw = value.get_secret_value() if isinstance(value, SecretStr) else str(value)
+        if not raw.strip():
+            return None
+        if len(raw) < 12:
+            raise ValueError("IOT_API_KEY must be at least 12 characters long")
+        return value
 
     # --- Derived paths ------------------------------------------------------
     @property

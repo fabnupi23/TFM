@@ -1,0 +1,52 @@
+# One-command demo:  docker compose up --build
+#   API (Swagger): http://localhost:8000/docs
+#   Dashboard:     http://localhost:8501
+x-app: &app
+  build: .
+  image: iot-anomaly-detection:latest
+  env_file:
+    - path: .env
+      required: false
+  volumes:
+    - models:/app/artifacts/models
+    - data:/app/data
+
+services:
+  # Trains the models once; skipped if they already exist in the volume.
+  trainer:
+    <<: *app
+    command:
+      - sh
+      - -c
+      - test -f /app/artifacts/models/sensor_model.joblib || iot-anomaly-train --no-figures
+
+  api:
+    <<: *app
+    ports:
+      - "8000:8000"
+    depends_on:
+      trainer:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    restart: unless-stopped
+
+  dashboard:
+    <<: *app
+    command: ["streamlit", "run", "dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]
+    environment:
+      IOT_API_URL: http://api:8000
+    ports:
+      - "8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  models:
+  data:

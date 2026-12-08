@@ -44,13 +44,25 @@ def test_latency_is_positive():
 def test_settings_from_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("IOT_DATA_DIR", str(tmp_path / "d"))
     monkeypatch.setenv("IOT_THRESHOLD_PERCENTILE", "95")
-    monkeypatch.setenv("IOT_API_KEY", "secret")
+    monkeypatch.setenv("IOT_API_KEY", "secret-key-123")
     s = Settings(_env_file=None)
     assert s.raw_dir == tmp_path / "d" / "raw"
     assert s.database_path == tmp_path / "d" / "predictions.db"
     assert s.threshold_percentile == 95
-    assert s.api_key is not None and s.api_key.get_secret_value() == "secret"
-    assert "secret" not in repr(s)
+    assert s.api_key is not None and s.api_key.get_secret_value() == "secret-key-123"
+    assert "secret-key-123" not in repr(s)
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_blank_api_key_disables_admin_endpoints(monkeypatch, blank):
+    monkeypatch.setenv("IOT_API_KEY", blank)
+    assert Settings(_env_file=None).api_key is None
+
+
+def test_short_api_key_is_rejected(monkeypatch):
+    monkeypatch.setenv("IOT_API_KEY", "short")
+    with pytest.raises(ValidationError, match="at least 12"):
+        Settings(_env_file=None)
 
 
 @pytest.mark.parametrize("value", ["50", "100", "-1"])
