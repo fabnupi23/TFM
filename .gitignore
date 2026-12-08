@@ -1,13 +1,41 @@
+# --- Python ---
 __pycache__/
-*.pyc
-.venv/
-.env
-data/predictions.db
-artifacts/models/*.joblib
-artifacts/models/*.keras
-artifacts/logs/
+*.py[cod]
 *.egg-info/
-dist/
+.eggs/
 build/
+dist/
+
+# --- Virtual environments ---
+.venv/
+venv/
+env/
+
+# --- Tooling caches ---
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# --- Secrets / local config ---
+.env
+.env.*
+!.env.example
+
+# --- Generated data (reproducible with `make data` / `make train`) ---
+data/
+
+# --- Generated model artifacts ---
+artifacts/models/
+artifacts/logs/
+artifacts/report/
+# Metrics and figures ARE versioned: they document the published results.
+
+# --- IDE / OS ---
 .vscode/
 .idea/
+.DS_Store
+Thumbs.db
