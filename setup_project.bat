@@ -27,7 +27,7 @@ echo Actualizando pip...
 python -m pip install --upgrade pip setuptools wheel >nul 2>&1
 
 echo Instalando dependencias...
-pip install -r requirements.txt
+pip install -e ".[dashboard,dev]"
 if %errorlevel% neq 0 (
     echo ERROR: Fallo al instalar dependencias.
     exit /b 1

@@ -12,7 +12,7 @@ import tensorflow as tf
 from tensorflow import keras
 from tensorflow.keras import layers
 
-from src.config import RANDOM_SEED, MODELS_DIR, ensure_dirs
+from iot_anomaly.config import RANDOM_SEED, MODELS_DIR, ensure_dirs
 
 tf.random.set_seed(RANDOM_SEED)
 np.random.seed(RANDOM_SEED)

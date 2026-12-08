@@ -5,7 +5,7 @@ echo  TFM IoT MVP - Inicio completo
 echo ========================================
 echo.
 echo Iniciando API en nueva ventana...
-start "TFM IoT API" cmd /c "call .venv\Scripts\activate.bat && python -m uvicorn api.main:app --host 127.0.0.1 --port 8000"
+start "TFM IoT API" cmd /c "call .venv\Scripts\activate.bat && python -m uvicorn iot_anomaly.api.main:app --host 127.0.0.1 --port 8000"
 
 echo Esperando 5 segundos para que la API inicie...
 ping -n 6 127.0.0.1 >nul

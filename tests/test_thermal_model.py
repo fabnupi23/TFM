@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from src.thermal_model import ThermalAnomalyDetector
+from iot_anomaly.models.thermal import ThermalAnomalyDetector
 
 class TestThermalModel:
     @pytest.fixture

@@ -3,11 +3,11 @@ import io
 import base64
 import logging
 from PIL import Image
-from src.config import PROCESSED_DIR
-from src.sensor_model import SensorAnomalyDetector
-from src.thermal_model import ThermalAnomalyDetector
-from src.fusion import fusion_score, DEFAULT_SENSOR_WEIGHT, DEFAULT_THERMAL_WEIGHT, DEFAULT_GLOBAL_THRESHOLD
-from src.database import save_prediction, get_predictions, delete_predictions
+from iot_anomaly.config import PROCESSED_DIR
+from iot_anomaly.models.sensor import SensorAnomalyDetector
+from iot_anomaly.models.thermal import ThermalAnomalyDetector
+from iot_anomaly.fusion import fusion_score, DEFAULT_SENSOR_WEIGHT, DEFAULT_THERMAL_WEIGHT, DEFAULT_GLOBAL_THRESHOLD
+from iot_anomaly.storage import save_prediction, get_predictions, delete_predictions
 
 logger = logging.getLogger(__name__)
 

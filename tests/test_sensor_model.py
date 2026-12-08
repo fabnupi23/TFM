@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from src.sensor_model import SensorAnomalyDetector, BaselineZScore
+from iot_anomaly.models.sensor import SensorAnomalyDetector, BaselineZScore
 
 class TestSensorModel:
     @pytest.fixture

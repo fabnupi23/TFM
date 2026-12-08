@@ -1,6 +1,6 @@
 import logging
 import sys
-from src.config import LOGS_DIR, ensure_dirs
+from iot_anomaly.config import LOGS_DIR, ensure_dirs
 
 def setup_logging(name="tfm_iot", level=logging.INFO):
     ensure_dirs()

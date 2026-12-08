@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
-from src.config import RANDOM_SEED, RAW_DIR, PROCESSED_DIR, ensure_dirs
+from iot_anomaly.config import RANDOM_SEED, RAW_DIR, PROCESSED_DIR, ensure_dirs
 import logging
 
 logger = logging.getLogger(__name__)

@@ -1,8 +1,8 @@
 from pathlib import Path
-from src.config import MODELS_DIR, ensure_dirs
-from src.sensor_model import SensorAnomalyDetector
-from src.thermal_model import ThermalAnomalyDetector
-from src.database import init_db
+from iot_anomaly.config import MODELS_DIR, ensure_dirs
+from iot_anomaly.models.sensor import SensorAnomalyDetector
+from iot_anomaly.models.thermal import ThermalAnomalyDetector
+from iot_anomaly.storage import init_db
 import logging
 
 logger = logging.getLogger(__name__)

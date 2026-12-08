@@ -1,8 +1,7 @@
 import logging
 import sys
-sys.path.insert(0, ".")
-from src.config import ensure_dirs
-from src.thermal_data import generate_thermal_dataset
+from iot_anomaly.config import ensure_dirs
+from iot_anomaly.data.thermal import generate_thermal_dataset
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)

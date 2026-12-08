@@ -1,5 +1,5 @@
 import pytest
-from src.database import init_db, save_prediction, get_predictions, delete_predictions
+from iot_anomaly.storage import init_db, save_prediction, get_predictions, delete_predictions
 
 class TestDatabase:
     @pytest.fixture(autouse=True)

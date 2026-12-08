@@ -1,8 +1,7 @@
 import logging
 import sys
-sys.path.insert(0, ".")
-from src.config import ensure_dirs
-from src.sensor_data import generate_sensor_data, save_sensor_data
+from iot_anomaly.config import ensure_dirs
+from iot_anomaly.data.sensor import generate_sensor_data, save_sensor_data
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)

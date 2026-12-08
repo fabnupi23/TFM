@@ -1,12 +1,12 @@
 import logging
 import numpy as np
-from src.config import ensure_dirs
-from src.sensor_data import (generate_sensor_data, split_sensor_data,
+from iot_anomaly.config import ensure_dirs
+from iot_anomaly.data.sensor import (generate_sensor_data, split_sensor_data,
                               preprocess_sensor_data, save_processed_data,
                               load_processed_data)
-from src.sensor_model import SensorAnomalyDetector, BaselineZScore
-from src.metrics import save_metrics
-from src.visualization import (plot_sensor_timeseries, plot_confusion_matrix,
+from iot_anomaly.models.sensor import SensorAnomalyDetector, BaselineZScore
+from iot_anomaly.evaluation import save_metrics
+from iot_anomaly.visualization import (plot_sensor_timeseries, plot_confusion_matrix,
                                 plot_score_distribution, plot_anomalies_over_time,
                                 plot_comparison_variables, plot_roc_pr_curves,
                                 plot_sensor_comparison_histogram)
@@ -18,8 +18,8 @@ def train():
     logger.info("=== Starting sensor model training ===")
 
     df = generate_sensor_data()
-    save_sensor_data_path = __import__("src.sensor_data", fromlist=["save_sensor_data"])
-    from src.sensor_data import save_sensor_data
+    save_sensor_data_path = __import__("iot_anomaly.data.sensor", fromlist=["save_sensor_data"])
+    from iot_anomaly.data.sensor import save_sensor_data
     save_sensor_data(df)
 
     plot_sensor_timeseries(df)

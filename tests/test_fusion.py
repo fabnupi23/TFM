@@ -1,5 +1,5 @@
 import pytest
-from src.fusion import fusion_score, validate_weights
+from iot_anomaly.fusion import fusion_score, validate_weights
 
 class TestFusion:
     def test_default_weights(self):

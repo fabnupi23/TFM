@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from pathlib import Path
-from src.config import FIGURES_DIR, ensure_dirs
+from iot_anomaly.config import FIGURES_DIR, ensure_dirs
 import logging
 
 logger = logging.getLogger(__name__)

@@ -3,7 +3,7 @@ import joblib
 from sklearn.ensemble import IsolationForest
 from sklearn.metrics import (accuracy_score, precision_score, recall_score, f1_score,
                              roc_auc_score, confusion_matrix, average_precision_score)
-from src.config import RANDOM_SEED, MODELS_DIR, PROCESSED_DIR, ensure_dirs
+from iot_anomaly.config import RANDOM_SEED, MODELS_DIR, PROCESSED_DIR, ensure_dirs
 import logging
 import json
 import time

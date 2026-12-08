@@ -1,6 +1,5 @@
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import streamlit as st
 import pandas as pd
@@ -11,7 +10,7 @@ import io
 from PIL import Image
 from datetime import datetime
 
-from src.config import API_URL, FIGURES_DIR, METRICS_DIR, ensure_dirs
+from iot_anomaly.config import API_URL, FIGURES_DIR, METRICS_DIR, ensure_dirs
 
 st.set_page_config(page_title="TFM IoT - Detección de Anomalías", layout="wide")
 

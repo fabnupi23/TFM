@@ -1,30 +1,113 @@
 [build-system]
-requires = ["setuptools>=61.0"]
-build-backend = "setuptools.backends._legacy:_Backend"
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
 
 [project]
-name = "tfm-iot-mvp"
-version = "1.0.0"
-description = "Detección de anomalías IoT mediante ML y Data Engineering"
-requires-python = ">=3.10"
+name = "iot-anomaly-detection"
+version = "2.0.0"
+description = "Multimodal anomaly detection for industrial IoT equipment (sensor telemetry + thermal imaging) served through a FastAPI REST API."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Fabián Núñez" }]
+requires-python = ">=3.11"
+keywords = ["anomaly-detection", "iot", "machine-learning", "autoencoder", "isolation-forest", "fastapi"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Framework :: FastAPI",
+]
 dependencies = [
-    "numpy",
-    "pandas",
-    "scikit-learn",
-    "joblib",
-    "matplotlib",
-    "pillow",
-    "tensorflow",
-    "fastapi",
-    "uvicorn[standard]",
-    "python-multipart",
-    "pydantic",
-    "streamlit",
-    "requests",
-    "pytest",
-    "httpx",
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "scikit-learn>=1.5",
+    "joblib>=1.4",
+    "matplotlib>=3.8",
+    "pillow>=10.3",
+    "tensorflow>=2.16",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "python-multipart>=0.0.9",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
 ]
 
+[project.optional-dependencies]
+dashboard = [
+    "streamlit>=1.36",
+    "requests>=2.32",
+]
+dev = [
+    "pytest>=8.2",
+    "pytest-cov>=5.0",
+    "httpx>=0.27",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "pre-commit>=3.7",
+    "types-requests",
+]
+
+[project.scripts]
+iot-anomaly-train = "iot_anomaly.training.pipeline:main"
+
+[project.urls]
+Repository = "https://github.com/fabnupi23/TFM"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-python_files = "test_*.py"
+addopts = "-ra --strict-markers"
+markers = [
+    "slow: trains small neural networks (deselect with '-m \"not slow\"')",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning:tensorflow.*",
+    "ignore::DeprecationWarning:keras.*",
+]
+
+# ---------------------------------------------------------------- coverage
+[tool.coverage.run]
+source = ["iot_anomaly"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "N", "S", "RUF"]
+ignore = [
+    "N803", "N806",  # ML convention: X, X_train ...
+    "S101",          # assert is fine in tests
+    "RUF001", "RUF002", "RUF003",  # Spanish text in user-facing strings
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "B"]
+"dashboard/**" = ["S113"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.11"
+mypy_path = "src"
+packages = ["iot_anomaly"]
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+plugins = ["pydantic.mypy"]

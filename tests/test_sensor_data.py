@@ -1,5 +1,5 @@
 import pytest
-from src.sensor_data import (
+from iot_anomaly.data.sensor import (
     generate_sensor_data, validate_sensor_data, split_sensor_data,
     preprocess_sensor_data, SENSOR_COLUMNS,
 )

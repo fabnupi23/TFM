@@ -5,19 +5,18 @@ from pathlib import Path
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Query
 from contextlib import asynccontextmanager
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.config import ensure_dirs
-from src.logging_config import setup_logging
-from src.database import get_database_status
-from src.metrics import load_metrics
-from src.fusion import validate_weights
-from api.dependencies import load_models, sensor_detector, thermal_detector
-from api.schemas import (
+from iot_anomaly.config import ensure_dirs
+from iot_anomaly.logging_config import setup_logging
+from iot_anomaly.storage import get_database_status
+from iot_anomaly.evaluation import load_metrics
+from iot_anomaly.fusion import validate_weights
+from iot_anomaly.api.dependencies import load_models, sensor_detector, thermal_detector
+from iot_anomaly.api.schemas import (
     SensorInput, PredictionResponse, HealthResponse,
     MetricsResponse, DeleteResponse,
 )
-from api.services import (
+from iot_anomaly.api.services import (
     predict_sensor, predict_thermal, predict_fusion,
     get_history, clear_history,
 )
@@ -174,4 +173,4 @@ async def predict_fusion_endpoint(
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("api.main:app", host="127.0.0.1", port=8000, reload=False)
+    uvicorn.run("iot_anomaly.api.main:app", host="127.0.0.1", port=8000, reload=False)

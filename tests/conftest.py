@@ -1,11 +1,10 @@
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
 import pandas as pd
 import pytest
-from src.config import ensure_dirs
+from iot_anomaly.config import ensure_dirs
 
 @pytest.fixture(scope="session", autouse=True)
 def setup():
@@ -31,12 +30,12 @@ def sample_sensor_input():
 
 @pytest.fixture
 def sample_thermal_image():
-    from src.thermal_data import generate_thermal_image
+    from iot_anomaly.data.thermal import generate_thermal_image
     return generate_thermal_image(seed=42)
 
 @pytest.fixture
 def sample_thermal_image_bytes():
-    from src.thermal_data import generate_thermal_image
+    from iot_anomaly.data.thermal import generate_thermal_image
     from PIL import Image
     import io
     img = generate_thermal_image(seed=42)

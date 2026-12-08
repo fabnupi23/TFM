@@ -1,7 +1,7 @@
 import numpy as np
 from PIL import Image
 from pathlib import Path
-from src.config import RANDOM_SEED, THERMAL_DIR, ensure_dirs
+from iot_anomaly.config import RANDOM_SEED, THERMAL_DIR, ensure_dirs
 import logging
 
 logger = logging.getLogger(__name__)

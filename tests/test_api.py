@@ -2,11 +2,10 @@ import pytest
 from fastapi.testclient import TestClient
 from pathlib import Path
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from api.main import app
-from src.config import ensure_dirs
-from src.database import init_db
+from iot_anomaly.api.main import app
+from iot_anomaly.config import ensure_dirs
+from iot_anomaly.storage import init_db
 
 client = TestClient(app)
 

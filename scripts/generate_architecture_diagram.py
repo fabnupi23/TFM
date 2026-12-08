@@ -2,7 +2,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
-from src.config import FIGURES_DIR
+from iot_anomaly.config import FIGURES_DIR
 
 def generate():
     fig, ax = plt.subplots(figsize=(14, 10))

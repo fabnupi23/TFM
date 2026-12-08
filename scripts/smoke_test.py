@@ -1,6 +1,5 @@
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import logging
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
@@ -24,7 +23,7 @@ def main():
     FAIL = 0
     logger.info("=== Smoke Test ===")
 
-    from src.config import MODELS_DIR, METRICS_DIR, FIGURES_DIR, DATA_DIR, DB_PATH
+    from iot_anomaly.config import MODELS_DIR, METRICS_DIR, FIGURES_DIR, DATA_DIR, DB_PATH
 
     check("Models directory exists", MODELS_DIR.exists())
     check("Metrics directory exists", METRICS_DIR.exists())
@@ -80,14 +79,14 @@ def main():
         check(f"Sensor model load failed: {e}", False)
 
     try:
-        from src.sensor_model import SensorAnomalyDetector
-        from src.sensor_data import SENSOR_COLUMNS
+        from iot_anomaly.models.sensor import SensorAnomalyDetector
+        from iot_anomaly.data.sensor import SENSOR_COLUMNS
         check("Sensor columns defined", len(SENSOR_COLUMNS) == 5)
     except Exception as e:
         check(f"Sensor module import failed: {e}", False)
 
     try:
-        from src.fusion import fusion_score
+        from iot_anomaly.fusion import fusion_score
         result = fusion_score(0.1, 0.2)
         check("Fusion function works",
               abs(result["global_score"] - 0.15) < 0.01)
@@ -95,7 +94,7 @@ def main():
         check(f"Fusion function failed: {e}", False)
 
     try:
-        from src.database import init_db, save_prediction, get_predictions
+        from iot_anomaly.storage import init_db, save_prediction, get_predictions
         init_db()
         pid = save_prediction("test", "normal")
         preds = get_predictions()

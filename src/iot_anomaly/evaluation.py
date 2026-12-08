@@ -1,6 +1,6 @@
 import json
 import pandas as pd
-from src.config import METRICS_DIR, ensure_dirs
+from iot_anomaly.config import METRICS_DIR, ensure_dirs
 import logging
 
 logger = logging.getLogger(__name__)

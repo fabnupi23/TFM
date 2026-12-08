@@ -2,7 +2,7 @@ import sqlite3
 import json
 import logging
 from datetime import datetime
-from src.config import DB_PATH, ensure_dirs
+from iot_anomaly.config import DB_PATH, ensure_dirs
 
 logger = logging.getLogger(__name__)
 

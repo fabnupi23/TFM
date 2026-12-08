@@ -7,10 +7,10 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)],
 )
 
-from src.config import ensure_dirs
-from src.logging_config import setup_logging
-from training.train_sensor import train as train_sensor
-from training.train_thermal import train as train_thermal
+from iot_anomaly.config import ensure_dirs
+from iot_anomaly.logging_config import setup_logging
+from iot_anomaly.training.sensor import train as train_sensor
+from iot_anomaly.training.thermal import train as train_thermal
 
 logger = logging.getLogger(__name__)
 

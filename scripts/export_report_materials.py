@@ -1,10 +1,9 @@
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import shutil
 import logging
-from src.config import FIGURES_DIR, METRICS_DIR, MODELS_DIR, REPORT_DIR, ensure_dirs
+from iot_anomaly.config import FIGURES_DIR, METRICS_DIR, MODELS_DIR, REPORT_DIR, ensure_dirs
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)

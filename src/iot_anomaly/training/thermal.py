@@ -1,10 +1,10 @@
 import logging
 import numpy as np
-from src.config import ensure_dirs
-from src.thermal_data import generate_thermal_dataset, get_thermal_partitions
-from src.thermal_model import ThermalAnomalyDetector
-from src.metrics import save_metrics
-from src.visualization import (plot_training_history, plot_error_distribution,
+from iot_anomaly.config import ensure_dirs
+from iot_anomaly.data.thermal import generate_thermal_dataset, get_thermal_partitions
+from iot_anomaly.models.thermal import ThermalAnomalyDetector
+from iot_anomaly.evaluation import save_metrics
+from iot_anomaly.visualization import (plot_training_history, plot_error_distribution,
                                 plot_reconstruction_examples, plot_confusion_matrix,
                                 plot_roc_pr_curves)
 
