@@ -1,45 +1,109 @@
-import sys
+"""Shared fixtures.
+
+Every test writes to a temporary directory: the real ``data/`` and ``artifacts/``
+folders are never touched.
+"""
+
+from __future__ import annotations
+
+import io
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
-import pandas as pd
 import pytest
-from iot_anomaly.config import ensure_dirs
+from fastapi.testclient import TestClient
+from PIL import Image
 
-@pytest.fixture(scope="session", autouse=True)
-def setup():
-    ensure_dirs()
+from iot_anomaly.config import Settings
+from iot_anomaly.data.thermal import AnomalyType, generate_thermal_image
 
-@pytest.fixture
-def sample_sensor_data():
-    rng = np.random.default_rng(42)
-    n = 100
-    df = pd.DataFrame({
-        "temperature": 70 + rng.normal(0, 1, n),
-        "vibration": 1.0 + rng.normal(0, 0.2, n),
-        "pressure": 100 + rng.normal(0, 0.3, n),
-        "current": 5.0 + rng.normal(0, 0.3, n),
-        "rpm": 1400 + rng.normal(0, 20, n),
-        "label": [0] * 95 + [1] * 5,
-    })
-    return df
+API_KEY = "test-api-key"
 
-@pytest.fixture
-def sample_sensor_input():
-    return {"temperature": 72.5, "vibration": 2.1, "pressure": 101.3, "current": 8.5, "rpm": 1450}
+# Small but representative sizes so the full pipeline trains in seconds.
+SMALL_SENSOR_SAMPLES = 1500
+SMALL_THERMAL_COUNTS = {
+    "train_normal": 80,
+    "validation_normal": 40,
+    "test_normal": 20,
+    "test_anomaly": 20,
+}
+SMALL_EPOCHS = 8
 
-@pytest.fixture
-def sample_thermal_image():
-    from iot_anomaly.data.thermal import generate_thermal_image
-    return generate_thermal_image(seed=42)
 
-@pytest.fixture
-def sample_thermal_image_bytes():
-    from iot_anomaly.data.thermal import generate_thermal_image
-    from PIL import Image
-    import io
-    img = generate_thermal_image(seed=42)
-    pil = Image.fromarray(img, mode="L")
+def make_settings(root: Path, **overrides: object) -> Settings:
+    return Settings(
+        data_dir=root / "data",
+        artifacts_dir=root / "artifacts",
+        api_key=API_KEY,  # type: ignore[arg-type]
+        _env_file=None,  # type: ignore[call-arg]
+        **overrides,  # type: ignore[arg-type]
+    )
+
+
+def png_bytes(anomaly_type: AnomalyType | None = None, seed: int = 123) -> bytes:
     buf = io.BytesIO()
-    pil.save(buf, format="PNG")
+    Image.fromarray(generate_thermal_image(anomaly_type=anomaly_type, seed=seed)).save(
+        buf, format="PNG"
+    )
     return buf.getvalue()
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    s = make_settings(tmp_path)
+    s.ensure_dirs()
+    return s
+
+
+@dataclass(frozen=True)
+class TrainingRun:
+    settings: Settings
+    results: dict[str, Any]
+
+
+@pytest.fixture(scope="session")
+def training_run(tmp_path_factory: pytest.TempPathFactory) -> TrainingRun:
+    """Run the real training pipeline once (small data) and share its artifacts."""
+    from iot_anomaly.training.pipeline import run_pipeline
+
+    s = make_settings(tmp_path_factory.mktemp("trained"))
+    results = run_pipeline(
+        s,
+        epochs=SMALL_EPOCHS,
+        n_sensor_samples=SMALL_SENSOR_SAMPLES,
+        thermal_counts=SMALL_THERMAL_COUNTS,
+        make_figures=True,
+    )
+    return TrainingRun(settings=s, results=results)
+
+
+@pytest.fixture(scope="session")
+def trained_settings(training_run: TrainingRun) -> Settings:
+    return training_run.settings
+
+
+@pytest.fixture
+def client(trained_settings: Settings, tmp_path: Path) -> Iterator[TestClient]:
+    """API client backed by trained models and a fresh, per-test database."""
+    from iot_anomaly.api.main import create_app
+
+    s = trained_settings.model_copy(update={"db_path": tmp_path / "predictions.db"})
+    with TestClient(create_app(s)) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def untrained_client(settings: Settings) -> Iterator[TestClient]:
+    """API client with no model artifacts available."""
+    from iot_anomaly.api.main import create_app
+
+    with TestClient(create_app(settings)) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def rng() -> np.random.Generator:
+    return np.random.default_rng(0)
