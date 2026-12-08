@@ -1,129 +1,124 @@
+"""Synthetic sensor telemetry: generation, validation and splitting."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
-from iot_anomaly.config import RANDOM_SEED, RAW_DIR, PROCESSED_DIR, ensure_dirs
-import logging
+
+from iot_anomaly.exceptions import DataValidationError
 
 logger = logging.getLogger(__name__)
 
-SENSOR_COLUMNS = ["temperature", "vibration", "pressure", "current", "rpm"]
+SENSOR_COLUMNS: list[str] = ["temperature", "vibration", "pressure", "current", "rpm"]
 TARGET_COLUMN = "label"
 
-def generate_sensor_data(n_samples=5500, anomaly_ratio=0.05, seed=RANDOM_SEED):
+# Additive offsets that define each synthetic failure mode.
+_ANOMALY_TYPES: list[dict[str, float]] = [
+    {"temperature": 15.0},  # overheating
+    {"vibration": 2.5},  # mechanical looseness / imbalance
+    {"pressure": -8.0},  # leak
+    {"current": 4.0},  # electrical overload
+    {"rpm": 300.0},  # overspeed
+    {"temperature": 10.0, "vibration": 1.5, "pressure": -3.0, "current": 2.0, "rpm": 150.0},
+]
+
+
+def generate_sensor_data(
+    n_samples: int = 5500, anomaly_ratio: float = 0.05, seed: int = 42
+) -> pd.DataFrame:
+    """Generate a labelled, shuffled telemetry dataset.
+
+    Normal operation follows correlated periodic signals with Gaussian noise;
+    anomalies are drawn from six failure modes (see ``_ANOMALY_TYPES``).
+    """
+    if not 0.0 <= anomaly_ratio < 1.0:
+        raise ValueError("anomaly_ratio must be in [0, 1)")
     rng = np.random.default_rng(seed)
     n_normal = int(n_samples * (1 - anomaly_ratio))
     n_anomaly = n_samples - n_normal
 
     t = np.arange(n_normal, dtype=np.float64)
     temp = 70.0 + 5.0 * np.sin(2 * np.pi * t / 500) + rng.normal(0, 0.8, n_normal)
-    rpm_base = 1400 + 100 * np.sin(2 * np.pi * t / 800) + rng.normal(0, 20, n_normal)
-    vibration = 1.0 + 0.4 * np.sin(2 * np.pi * t / 300) + 0.002 * (temp - 70) + rng.normal(0, 0.2, n_normal)
+    rpm = 1400 + 100 * np.sin(2 * np.pi * t / 800) + rng.normal(0, 20, n_normal)
+    vibration = (
+        1.0 + 0.4 * np.sin(2 * np.pi * t / 300) + 0.002 * (temp - 70) + rng.normal(0, 0.2, n_normal)
+    )
     pressure = 100.0 + 1.5 * np.sin(2 * np.pi * t / 600) + rng.normal(0, 0.3, n_normal)
-    current = 5.0 + 0.003 * (rpm_base - 1400) + 0.02 * (temp - 70) + rng.normal(0, 0.3, n_normal)
-    rpm = rpm_base
+    current = 5.0 + 0.003 * (rpm - 1400) + 0.02 * (temp - 70) + rng.normal(0, 0.3, n_normal)
 
-    normal_df = pd.DataFrame({
-        "temperature": temp, "vibration": vibration, "pressure": pressure,
-        "current": current, "rpm": rpm, "label": 0
-    })
+    normal_df = pd.DataFrame(
+        {
+            "temperature": temp,
+            "vibration": vibration,
+            "pressure": pressure,
+            "current": current,
+            "rpm": rpm,
+            TARGET_COLUMN: 0,
+        }
+    )
 
-    anomaly_types = [
-        {"temperature": 15.0, "vibration": 0.0, "pressure": 0.0, "current": 0.0, "rpm": 0.0},
-        {"temperature": 0.0, "vibration": 2.5, "pressure": 0.0, "current": 0.0, "rpm": 0.0},
-        {"temperature": 0.0, "vibration": 0.0, "pressure": -8.0, "current": 0.0, "rpm": 0.0},
-        {"temperature": 0.0, "vibration": 0.0, "pressure": 0.0, "current": 4.0, "rpm": 0.0},
-        {"temperature": 0.0, "vibration": 0.0, "pressure": 0.0, "current": 0.0, "rpm": 300},
-        {"temperature": 10.0, "vibration": 1.5, "pressure": -3.0, "current": 2.0, "rpm": 150},
-    ]
+    anomalies: list[dict[str, float]] = []
+    for i in range(n_anomaly):
+        offsets = _ANOMALY_TYPES[i % len(_ANOMALY_TYPES)]
+        row = {
+            "temperature": 75.0 + rng.normal(0, 1.5),
+            "vibration": 1.5 + rng.normal(0, 0.3),
+            "pressure": 100.0 + rng.normal(0, 0.5),
+            "current": 5.5 + rng.normal(0, 0.4),
+            "rpm": 1450 + rng.normal(0, 30),
+        }
+        for column, offset in offsets.items():
+            row[column] += offset + rng.normal(0, 0.3)
+        row[TARGET_COLUMN] = 1
+        anomalies.append(row)
 
-    anomalies = []
-    remaining = n_anomaly
-    while remaining > 0:
-        for at in anomaly_types:
-            if remaining <= 0:
-                break
-            row = {
-                "temperature": 75.0 + rng.normal(0, 1.5),
-                "vibration": 1.5 + rng.normal(0, 0.3),
-                "pressure": 100.0 + rng.normal(0, 0.5),
-                "current": 5.5 + rng.normal(0, 0.4),
-                "rpm": 1450 + rng.normal(0, 30),
-            }
-            for k, v in at.items():
-                if v != 0:
-                    row[k] += v + rng.normal(0, 0.3)
-            row["label"] = 1
-            anomalies.append(row)
-            remaining -= 1
+    df = pd.concat([normal_df, pd.DataFrame(anomalies)], ignore_index=True)
+    return df.sample(frac=1, random_state=seed).reset_index(drop=True)
 
-    anomaly_df = pd.DataFrame(anomalies)
-    df = pd.concat([normal_df, anomaly_df], ignore_index=True)
-    df = df.sample(frac=1, random_state=seed).reset_index(drop=True)
-    return df
 
-def validate_sensor_data(df):
-    required = SENSOR_COLUMNS + [TARGET_COLUMN]
+def validate_sensor_data(df: pd.DataFrame, require_label: bool = True) -> None:
+    """Raise :class:`DataValidationError` if ``df`` does not match the schema."""
+    required = SENSOR_COLUMNS + ([TARGET_COLUMN] if require_label else [])
     missing = [c for c in required if c not in df.columns]
     if missing:
-        raise ValueError(f"Missing columns: {missing}")
-    for col in SENSOR_COLUMNS:
-        if not np.issubdtype(df[col].dtype, np.number):
-            raise ValueError(f"Column {col} is not numeric")
-    return True
+        raise DataValidationError(f"Missing columns: {missing}")
+    non_numeric = [c for c in SENSOR_COLUMNS if not pd.api.types.is_numeric_dtype(df[c])]
+    if non_numeric:
+        raise DataValidationError(f"Non-numeric columns: {non_numeric}")
 
-def preprocess_sensor_data(df, scaler=None, fit_scaler=True):
+
+def features_and_labels(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(X, y)`` as float/int arrays. Missing values are median-imputed."""
     validate_sensor_data(df)
-    X = df[SENSOR_COLUMNS].copy()
-    y = df[TARGET_COLUMN].copy()
-    if df.isnull().sum().sum() > 0:
-        X = X.fillna(X.median())
-        logger.warning("Missing values filled with median")
-    if fit_scaler:
-        scaler = StandardScaler()
-        X_scaled = scaler.fit_transform(X)
-    else:
-        if scaler is None:
-            raise ValueError("scaler required when fit_scaler=False")
-        X_scaled = scaler.transform(X)
-    return X_scaled, y, scaler
+    features = df[SENSOR_COLUMNS]
+    if features.isna().any().any():
+        logger.warning("Missing sensor values imputed with the column median")
+        features = features.fillna(features.median())
+    return features.to_numpy(dtype=np.float64), df[TARGET_COLUMN].to_numpy(dtype=np.int64)
 
-def split_sensor_data(df, train_ratio=0.6, val_ratio=0.2, seed=RANDOM_SEED):
-    train_df, temp_df = train_test_split(df, test_size=(1 - train_ratio), random_state=seed, shuffle=False)
-    val_ratio_adjusted = val_ratio / (1 - train_ratio)
-    val_df, test_df = train_test_split(temp_df, test_size=(1 - val_ratio_adjusted), random_state=seed, shuffle=False)
-    return train_df, val_df, test_df
 
-def save_sensor_data(df, filename="sensor_data.csv"):
-    ensure_dirs()
-    path = RAW_DIR / filename
+def split_sensor_data(
+    df: pd.DataFrame, train_ratio: float = 0.6, val_ratio: float = 0.2
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Sequential train/validation/test split (the dataset is already shuffled)."""
+    if train_ratio <= 0 or val_ratio <= 0 or train_ratio + val_ratio >= 1:
+        raise ValueError("Ratios must be positive and sum to less than 1")
+    n = len(df)
+    train_end = int(n * train_ratio)
+    val_end = train_end + int(n * val_ratio)
+    return df.iloc[:train_end], df.iloc[train_end:val_end], df.iloc[val_end:]
+
+
+def save_sensor_data(df: pd.DataFrame, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False)
-    logger.info(f"Saved sensor data to {path}")
+    logger.info("Saved sensor data to %s", path)
 
-def load_sensor_data(filename="sensor_data.csv"):
-    path = RAW_DIR / filename
-    return pd.read_csv(path)
 
-def save_processed_data(X_train, X_val, X_test, y_train, y_val, y_test, scaler):
-    ensure_dirs()
-    np.save(PROCESSED_DIR / "X_train.npy", X_train)
-    np.save(PROCESSED_DIR / "X_val.npy", X_val)
-    np.save(PROCESSED_DIR / "X_test.npy", X_test)
-    np.save(PROCESSED_DIR / "y_train.npy", y_train)
-    np.save(PROCESSED_DIR / "y_val.npy", y_val)
-    np.save(PROCESSED_DIR / "y_test.npy", y_test)
-    import joblib
-    joblib.dump(scaler, PROCESSED_DIR / "scaler.pkl")
-    logger.info("Saved processed data")
-
-def load_processed_data():
-    import joblib
-    return (
-        np.load(PROCESSED_DIR / "X_train.npy"),
-        np.load(PROCESSED_DIR / "X_val.npy"),
-        np.load(PROCESSED_DIR / "X_test.npy"),
-        np.load(PROCESSED_DIR / "y_train.npy"),
-        np.load(PROCESSED_DIR / "y_val.npy"),
-        np.load(PROCESSED_DIR / "y_test.npy"),
-        joblib.load(PROCESSED_DIR / "scaler.pkl"),
-    )
+def load_sensor_data(path: Path) -> pd.DataFrame:
+    df = pd.read_csv(path)
+    validate_sensor_data(df)
+    return df

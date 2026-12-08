@@ -1,56 +1,88 @@
-import logging
+"""Late fusion of the sensor and thermal anomaly scores."""
 
-logger = logging.getLogger(__name__)
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from typing import Any
 
 DEFAULT_SENSOR_WEIGHT = 0.5
 DEFAULT_THERMAL_WEIGHT = 0.5
 DEFAULT_GLOBAL_THRESHOLD = 0.5
+_TOLERANCE = 1e-6
 
-def validate_weights(sensor_weight, thermal_weight):
-    if not (0 <= sensor_weight <= 1) or not (0 <= thermal_weight <= 1):
+
+@dataclass(frozen=True)
+class FusionResult:
+    sensor_score: float
+    thermal_score: float
+    global_score: float
+    is_anomaly: bool
+    sensor_weight: float
+    thermal_weight: float
+    threshold: float
+    dominant_modality: str
+    explanation: str
+
+    @property
+    def classification(self) -> str:
+        return "anomaly" if self.is_anomaly else "normal"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**asdict(self), "classification": self.classification}
+
+
+def validate_weights(sensor_weight: float, thermal_weight: float) -> None:
+    """Weights must lie in ``[0, 1]`` and sum to 1."""
+    if not (0 <= sensor_weight <= 1 and 0 <= thermal_weight <= 1):
         raise ValueError("Weights must be between 0 and 1")
-    if abs(sensor_weight + thermal_weight - 1.0) > 1e-6:
+    if abs(sensor_weight + thermal_weight - 1.0) > _TOLERANCE:
         raise ValueError(f"Weights must sum to 1, got {sensor_weight} + {thermal_weight}")
 
-def fusion_score(sensor_score, thermal_score,
-                 sensor_weight=DEFAULT_SENSOR_WEIGHT,
-                 thermal_weight=DEFAULT_THERMAL_WEIGHT,
-                 global_threshold=DEFAULT_GLOBAL_THRESHOLD):
-    validate_weights(sensor_weight, thermal_weight)
-    global_score = sensor_weight * sensor_score + thermal_weight * thermal_score
-    is_anomaly = global_score >= global_threshold
-    explanation = _generate_explanation(sensor_score, thermal_score, sensor_weight,
-                                        thermal_weight, global_score, is_anomaly,
-                                        global_threshold)
-    return {
-        "sensor_score": float(sensor_score),
-        "thermal_score": float(thermal_score),
-        "global_score": float(global_score),
-        "classification": "anomaly" if is_anomaly else "normal",
-        "is_anomaly": bool(is_anomaly),
-        "sensor_weight": float(sensor_weight),
-        "thermal_weight": float(thermal_weight),
-        "threshold": float(global_threshold),
-        "explanation": explanation,
-    }
 
-def _generate_explanation(sensor_score, thermal_score, sensor_weight,
-                          thermal_weight, global_score, is_anomaly,
-                          global_threshold=0.5):
+def fuse_scores(
+    sensor_score: float,
+    thermal_score: float,
+    sensor_weight: float = DEFAULT_SENSOR_WEIGHT,
+    thermal_weight: float = DEFAULT_THERMAL_WEIGHT,
+    global_threshold: float = DEFAULT_GLOBAL_THRESHOLD,
+) -> FusionResult:
+    """Weighted average of calibrated scores; anomaly if ``global_score >= threshold``.
+
+    Because each modality is calibrated so that 0.5 is its own decision threshold,
+    the default global threshold of 0.5 is directly interpretable.
+    """
+    validate_weights(sensor_weight, thermal_weight)
+    for label, value in (("sensor_score", sensor_score), ("thermal_score", thermal_score)):
+        if not 0 <= value <= 1:
+            raise ValueError(f"{label} must be in [0, 1], got {value}")
+    if not 0 <= global_threshold <= 1:
+        raise ValueError("global_threshold must be in [0, 1]")
+
     weighted_sensor = sensor_weight * sensor_score
     weighted_thermal = thermal_weight * thermal_score
-    if weighted_sensor > weighted_thermal:
-        dominant = "sensores"
-        contribution = weighted_sensor / (weighted_sensor + weighted_thermal + 1e-10)
-    else:
-        dominant = "térmica"
-        contribution = weighted_thermal / (weighted_sensor + weighted_thermal + 1e-10)
+    global_score = weighted_sensor + weighted_thermal
+    is_anomaly = global_score >= global_threshold
 
-    parts = []
-    if is_anomaly:
-        parts.append(f"Se detectó anomalía (score global {global_score:.3f} ≥ umbral {global_threshold})")
-    else:
-        parts.append(f"Operación normal (score global {global_score:.3f} < umbral {global_threshold})")
-    parts.append(f"La modalidad dominante es {dominant} con contribución del {contribution:.1%}")
-    parts.append(f"Sensor score: {sensor_score:.3f} (peso {sensor_weight}), Térmico score: {thermal_score:.3f} (peso {thermal_weight})")
-    return " | ".join(parts)
+    dominant = "sensor" if weighted_sensor >= weighted_thermal else "thermal"
+    contribution = max(weighted_sensor, weighted_thermal) / (global_score or 1.0)
+    verdict = (
+        f"Anomaly detected (global score {global_score:.3f} >= threshold {global_threshold})"
+        if is_anomaly
+        else f"Normal operation (global score {global_score:.3f} < threshold {global_threshold})"
+    )
+    explanation = (
+        f"{verdict} | dominant modality: {dominant} ({contribution:.1%} of the score) | "
+        f"sensor={sensor_score:.3f} (w={sensor_weight}), thermal={thermal_score:.3f} "
+        f"(w={thermal_weight})"
+    )
+    return FusionResult(
+        sensor_score=float(sensor_score),
+        thermal_score=float(thermal_score),
+        global_score=float(global_score),
+        is_anomaly=bool(is_anomaly),
+        sensor_weight=float(sensor_weight),
+        thermal_weight=float(thermal_weight),
+        threshold=float(global_threshold),
+        dominant_modality=dominant,
+        explanation=explanation,
+    )

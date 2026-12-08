@@ -1,111 +1,58 @@
+"""Post-training smoke test: verifies that every artifact exists and models load.
+
+Usage: ``python scripts/smoke_test.py`` (exit code 1 on failure).
+"""
+
 import sys
-from pathlib import Path
 
-import logging
-logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-logger = logging.getLogger(__name__)
+from iot_anomaly.config import get_settings
+from iot_anomaly.models.sensor import BaselineZScore, SensorAnomalyDetector
+from iot_anomaly.models.thermal import ThermalAnomalyDetector
 
-PASS = 0
-FAIL = 0
+EXPECTED_FIGURES = [
+    "sensor_confusion_matrix.png",
+    "sensor_roc_pr_curves.png",
+    "thermal_confusion_matrix.png",
+    "thermal_roc_pr_curves.png",
+]
 
-def check(label, condition):
-    global PASS, FAIL
-    if condition:
-        logger.info(f"  [PASS] {label}")
-        PASS += 1
-    else:
-        logger.error(f"  [FAIL] {label}")
-        FAIL += 1
 
-def main():
-    global PASS, FAIL
-    PASS = 0
-    FAIL = 0
-    logger.info("=== Smoke Test ===")
+def main() -> int:
+    s = get_settings()
+    checks: list[tuple[str, bool]] = []
+    for path in (
+        s.sensor_model_path,
+        s.baseline_model_path,
+        s.thermal_model_path,
+        s.thermal_calibration_path,
+        *(
+            s.metrics_dir / f"{m}.json"
+            for m in ("isolation_forest", "baseline_zscore", "thermal_autoencoder")
+        ),
+        *(s.figures_dir / f for f in EXPECTED_FIGURES),
+    ):
+        checks.append((f"exists: {path.relative_to(s.artifacts_dir.parent)}", path.exists()))
 
-    from iot_anomaly.config import MODELS_DIR, METRICS_DIR, FIGURES_DIR, DATA_DIR, DB_PATH
+    for label, loader in (
+        ("load sensor model", lambda: SensorAnomalyDetector().load(s.sensor_model_path)),
+        ("load baseline model", lambda: BaselineZScore().load(s.baseline_model_path)),
+        (
+            "load thermal model",
+            lambda: ThermalAnomalyDetector().load(s.thermal_model_path, s.thermal_calibration_path),
+        ),
+    ):
+        try:
+            loader()
+            checks.append((label, True))
+        except Exception as exc:
+            checks.append((f"{label}: {exc}", False))
 
-    check("Models directory exists", MODELS_DIR.exists())
-    check("Metrics directory exists", METRICS_DIR.exists())
-    check("Figures directory exists", FIGURES_DIR.exists())
+    for label, ok in checks:
+        print(f"[{'PASS' if ok else 'FAIL'}] {label}")
+    failed = sum(not ok for _, ok in checks)
+    print(f"\n{len(checks) - failed}/{len(checks)} checks passed")
+    return 1 if failed else 0
 
-    check("Isolation Forest model exists",
-          (MODELS_DIR / "sensor_model.joblib").exists())
-    check("Baseline model exists",
-          (MODELS_DIR / "baseline_model.joblib").exists())
-    check("Thermal model exists",
-          (MODELS_DIR / "thermal_model.keras").exists())
-    check("Thermal threshold exists",
-          (MODELS_DIR / "thermal_threshold.json").exists())
-
-    check("Sensor data exists",
-          (DATA_DIR / "raw" / "sensor_data.csv").exists())
-
-    check("Isolation Forest metrics exist",
-          (METRICS_DIR / "isolation_forest.json").exists())
-    check("Baseline metrics exist",
-          (METRICS_DIR / "baseline_zscore.json").exists())
-    check("Thermal metrics exist",
-          (METRICS_DIR / "thermal_autoencoder.json").exists())
-
-    expected_figures = [
-        "sensor_timeseries.png",
-        "sensor_confusion_matrix.png",
-        "baseline_confusion_matrix.png",
-        "sensor_score_distribution.png",
-        "sensor_anomalies_over_time.png",
-        "sensor_comparison_variables.png",
-        "sensor_histograms.png",
-        "sensor_roc_pr_curves.png",
-        "thermal_training_history.png",
-        "thermal_error_distribution.png",
-        "thermal_confusion_matrix.png",
-        "thermal_reconstruction_examples.png",
-        "thermal_roc_pr_curves.png",
-        "architecture_diagram.png",
-    ]
-    for fig in expected_figures:
-        check(f"Figure exists: {fig}", (FIGURES_DIR / fig).exists())
-
-    check("Database exists", DB_PATH.exists())
-
-    try:
-        (MODELS_DIR / "sensor_model.joblib")
-        import joblib
-        data = joblib.load(MODELS_DIR / "sensor_model.joblib")
-        check("Sensor model loads correctly",
-              "model" in data and "threshold" in data)
-    except Exception as e:
-        check(f"Sensor model load failed: {e}", False)
-
-    try:
-        from iot_anomaly.models.sensor import SensorAnomalyDetector
-        from iot_anomaly.data.sensor import SENSOR_COLUMNS
-        check("Sensor columns defined", len(SENSOR_COLUMNS) == 5)
-    except Exception as e:
-        check(f"Sensor module import failed: {e}", False)
-
-    try:
-        from iot_anomaly.fusion import fusion_score
-        result = fusion_score(0.1, 0.2)
-        check("Fusion function works",
-              abs(result["global_score"] - 0.15) < 0.01)
-    except Exception as e:
-        check(f"Fusion function failed: {e}", False)
-
-    try:
-        from iot_anomaly.storage import init_db, save_prediction, get_predictions
-        init_db()
-        pid = save_prediction("test", "normal")
-        preds = get_predictions()
-        check("Database save/get works", len(preds) > 0)
-    except Exception as e:
-        check(f"Database operations failed: {e}", False)
-
-    total = PASS + FAIL
-    logger.info(f"\n=== Results: {PASS}/{total} passed, {FAIL}/{total} failed ===")
-    return FAIL == 0
 
 if __name__ == "__main__":
-    success = main()
-    sys.exit(0 if success else 1)
+    sys.exit(main())

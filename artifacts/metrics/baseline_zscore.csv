@@ -1,2 +1,2 @@
-accuracy,precision,recall,f1,confusion_matrix,false_positive_rate,roc_auc,pr_auc,avg_latency_ms
-0.9481818181818182,0.47706422018348627,1.0,0.6459627329192547,"[[991, 57], [0, 52]]",0.05438931297709924,1.0,1.0000000000000002,0.007093001622706652
+accuracy,precision,recall,f1,false_positive_rate,confusion_matrix,roc_auc,pr_auc,n_samples,n_anomalies,tp,fp,tn,fn,model,threshold_raw,threshold_percentile,avg_latency_ms
+0.9890909090909091,0.8125,1.0,0.896551724137931,0.011450381679389313,"[[1036, 12], [0, 52]]",1.0,1.0000000000000002,1100,52,52,12,1036,0,baseline_zscore,2.6187955942924876,99.0,0.3131039999425411

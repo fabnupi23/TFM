@@ -1,14 +1,24 @@
-import sys
 import importlib.util
 import platform
+import sys
 
 REQUIRED_PACKAGES = [
-    "numpy", "pandas", "sklearn", "joblib", "matplotlib",
-    "PIL", "fastapi", "uvicorn", "pydantic", "streamlit",
-    "requests", "pytest",
+    "numpy",
+    "pandas",
+    "sklearn",
+    "joblib",
+    "matplotlib",
+    "PIL",
+    "fastapi",
+    "uvicorn",
+    "pydantic",
+    "streamlit",
+    "requests",
+    "pytest",
 ]
 
 OPTIONAL_PACKAGES = ["tensorflow"]
+
 
 def check():
     print(f"Python: {sys.version}")
@@ -42,6 +52,7 @@ def check():
     else:
         print("\nSome required packages are missing.")
         sys.exit(1)
+
 
 if __name__ == "__main__":
     check()

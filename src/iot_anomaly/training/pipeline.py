@@ -1,25 +1,51 @@
+"""End-to-end training pipeline.
+
+Run with ``iot-anomaly-train`` or ``python -m iot_anomaly.training.pipeline``.
+"""
+
+from __future__ import annotations
+
+import argparse
 import logging
-import sys
+from typing import Any
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[logging.StreamHandler(sys.stdout)],
-)
-
-from iot_anomaly.config import ensure_dirs
+from iot_anomaly.config import Settings, get_settings
 from iot_anomaly.logging_config import setup_logging
-from iot_anomaly.training.sensor import train as train_sensor
-from iot_anomaly.training.thermal import train as train_thermal
+from iot_anomaly.training.sensor import train_sensor_models
+from iot_anomaly.training.thermal import train_thermal_model
 
 logger = logging.getLogger(__name__)
 
-def main():
-    ensure_dirs()
-    logger.info("=== Training all models ===")
-    train_sensor()
-    train_thermal()
-    logger.info("=== All training complete ===")
+
+def run_pipeline(
+    settings: Settings,
+    epochs: int = 15,
+    n_sensor_samples: int = 5500,
+    thermal_counts: dict[str, int] | None = None,
+    make_figures: bool = True,
+) -> dict[str, Any]:
+    """Train every model and return all metrics."""
+    logger.info("=== Training pipeline started ===")
+    results: dict[str, Any] = train_sensor_models(
+        settings, n_samples=n_sensor_samples, make_figures=make_figures
+    )
+    results["thermal_autoencoder"] = train_thermal_model(
+        settings, epochs=epochs, counts=thermal_counts, make_figures=make_figures
+    )
+    logger.info("=== Training pipeline finished ===")
+    return results
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Train the IoT anomaly detection models.")
+    parser.add_argument("--epochs", type=int, default=15, help="Autoencoder epochs (default 15)")
+    parser.add_argument("--no-figures", action="store_true", help="Skip figure generation")
+    args = parser.parse_args(argv)
+
+    settings = get_settings()
+    setup_logging(settings.log_level, settings.logs_dir / "training.log")
+    run_pipeline(settings, epochs=args.epochs, make_figures=not args.no_figures)
+
 
 if __name__ == "__main__":
     main()

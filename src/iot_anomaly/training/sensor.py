@@ -1,95 +1,108 @@
+"""Train and evaluate the sensor detectors (Isolation Forest + z-score baseline)."""
+
+from __future__ import annotations
+
 import logging
+from typing import Any
+
 import numpy as np
-from iot_anomaly.config import ensure_dirs
-from iot_anomaly.data.sensor import (generate_sensor_data, split_sensor_data,
-                              preprocess_sensor_data, save_processed_data,
-                              load_processed_data)
-from iot_anomaly.models.sensor import SensorAnomalyDetector, BaselineZScore
+
+from iot_anomaly import visualization as viz
+from iot_anomaly.config import NORMAL_LABEL, Settings
+from iot_anomaly.data.sensor import (
+    features_and_labels,
+    generate_sensor_data,
+    save_sensor_data,
+    split_sensor_data,
+)
 from iot_anomaly.evaluation import save_metrics
-from iot_anomaly.visualization import (plot_sensor_timeseries, plot_confusion_matrix,
-                                plot_score_distribution, plot_anomalies_over_time,
-                                plot_comparison_variables, plot_roc_pr_curves,
-                                plot_sensor_comparison_histogram)
+from iot_anomaly.models.sensor import BaselineZScore, SensorAnomalyDetector
 
 logger = logging.getLogger(__name__)
 
-def train():
-    ensure_dirs()
-    logger.info("=== Starting sensor model training ===")
+CLASS_NAMES = ["Normal", "Anomalía"]
 
-    df = generate_sensor_data()
-    save_sensor_data_path = __import__("iot_anomaly.data.sensor", fromlist=["save_sensor_data"])
-    from iot_anomaly.data.sensor import save_sensor_data
-    save_sensor_data(df)
 
-    plot_sensor_timeseries(df)
+def train_sensor_models(
+    settings: Settings, n_samples: int = 5500, make_figures: bool = True
+) -> dict[str, dict[str, Any]]:
+    """Generate data, fit both detectors on normal data, evaluate on the test split.
+
+    Returns:
+        ``{"isolation_forest": metrics, "baseline_zscore": metrics}``
+    """
+    settings.ensure_dirs()
+    df = generate_sensor_data(n_samples=n_samples, seed=settings.random_seed)
+    save_sensor_data(df, settings.raw_dir / "sensor_data.csv")
 
     train_df, val_df, test_df = split_sensor_data(df)
-    logger.info(f"Split: train={len(train_df)}, val={len(val_df)}, test={len(test_df)}")
-
-    X_train, y_train, scaler = preprocess_sensor_data(train_df)
-    X_val, y_val, _ = preprocess_sensor_data(val_df, scaler=scaler, fit_scaler=False)
-    X_test, y_test, _ = preprocess_sensor_data(test_df, scaler=scaler, fit_scaler=False)
-
-    save_processed_data(X_train, X_val, X_test, y_train, y_val, y_test, scaler)
-
-    normal_idx = np.where(y_train == 0)[0]
-    X_train_normal = X_train[normal_idx]
-    logger.info(f"Training with {len(X_train_normal)} normal samples")
-
-    iso = SensorAnomalyDetector()
-    iso.fit(X_train_normal)
-    iso.save()
-
-    iso_metrics = iso.evaluate(X_test, y_test)
-    save_metrics("isolation_forest", iso_metrics)
-    logger.info(f"Isolation Forest metrics: {iso_metrics}")
-
-    baseline = BaselineZScore()
-    baseline.fit(X_train_normal)
-    baseline.save()
-
-    baseline_metrics = baseline.evaluate(X_test, y_test)
-    save_metrics("baseline_zscore", baseline_metrics)
-    logger.info(f"Baseline metrics: {baseline_metrics}")
-
-    _, iso_scores = iso.predict(X_test)
-    _, baseline_scores = baseline.predict(X_test)
-
-    plot_confusion_matrix(
-        np.array(iso_metrics["confusion_matrix"]),
-        ["Normal", "Anomalía"],
-        name="sensor_confusion_matrix.png",
-        title="Isolation Forest - Matriz de confusión",
-    )
-    plot_confusion_matrix(
-        np.array(baseline_metrics["confusion_matrix"]),
-        ["Normal", "Anomalía"],
-        name="baseline_confusion_matrix.png",
-        title="Baseline Z-Score - Matriz de confusión",
+    X_train, y_train = features_and_labels(train_df)
+    X_val, y_val = features_and_labels(val_df)
+    X_test, y_test = features_and_labels(test_df)
+    X_train_normal = X_train[y_train == NORMAL_LABEL]
+    X_val_normal = X_val[y_val == NORMAL_LABEL]
+    logger.info(
+        "Sensor split: train=%d (normal=%d) val=%d (normal=%d) test=%d (anomalies=%d)",
+        len(X_train),
+        len(X_train_normal),
+        len(X_val),
+        len(X_val_normal),
+        len(X_test),
+        int(y_test.sum()),
     )
 
-    normal_scores = iso_scores[y_test == 0]
-    anomaly_scores = iso_scores[y_test == 1]
-    plot_score_distribution(normal_scores, anomaly_scores,
-                            name="sensor_score_distribution.png")
+    iso = SensorAnomalyDetector(
+        threshold_percentile=settings.threshold_percentile, random_state=settings.random_seed
+    ).fit(X_train_normal, X_val_normal)
+    iso.save(settings.sensor_model_path)
+    baseline = BaselineZScore(threshold_percentile=settings.threshold_percentile).fit(
+        X_train_normal, X_val_normal
+    )
+    baseline.save(settings.baseline_model_path)
 
-    plot_anomalies_over_time(y_test, iso_scores, name="sensor_anomalies_over_time.png")
+    results: dict[str, dict[str, Any]] = {}
+    for detector in (iso, baseline):
+        metrics = detector.evaluate(X_test, y_test)
+        save_metrics(detector.name, metrics, settings.metrics_dir)
+        results[detector.name] = metrics
+        logger.info(
+            "%s: F1=%.3f precision=%.3f recall=%.3f ROC-AUC=%.3f",
+            detector.name,
+            metrics["f1"],
+            metrics["precision"],
+            metrics["recall"],
+            metrics["roc_auc"],
+        )
 
-    plot_comparison_variables(X_test, y_test, scaler, name="sensor_comparison_variables.png")
-    plot_sensor_comparison_histogram(X_test, y_test, scaler, name="sensor_histograms.png")
+    save_metrics("comparison", results, settings.metrics_dir)
 
-    plot_roc_pr_curves(y_test, iso_scores, name="sensor_roc_pr_curves.png")
+    if make_figures:
+        out = settings.figures_dir
+        _, iso_scores = iso.predict(X_test)
+        viz.plot_sensor_timeseries(out, df)
+        viz.plot_confusion_matrix(
+            out,
+            np.array(results[iso.name]["confusion_matrix"]),
+            CLASS_NAMES,
+            name="sensor_confusion_matrix.png",
+            title="Isolation Forest - Matriz de confusión",
+        )
+        viz.plot_confusion_matrix(
+            out,
+            np.array(results[baseline.name]["confusion_matrix"]),
+            CLASS_NAMES,
+            name="baseline_confusion_matrix.png",
+            title="Baseline Z-Score - Matriz de confusión",
+        )
+        viz.plot_score_distribution(
+            out,
+            iso_scores[y_test == 0],
+            iso_scores[y_test == 1],
+            name="sensor_score_distribution.png",
+        )
+        viz.plot_anomalies_over_time(out, y_test, iso_scores, name="sensor_anomalies_over_time.png")
+        viz.plot_comparison_variables(out, X_test, y_test, name="sensor_comparison_variables.png")
+        viz.plot_sensor_comparison_histogram(out, X_test, y_test, name="sensor_histograms.png")
+        viz.plot_roc_pr_curves(out, y_test, iso_scores, name="sensor_roc_pr_curves.png")
 
-    comparison = {
-        "model": "IsolationForest",
-        "baseline": "Z-Score",
-        "isolation_forest": iso_metrics,
-        "baseline_zscore": baseline_metrics,
-    }
-    save_metrics("comparison", comparison)
-    logger.info("=== Sensor model training complete ===")
-
-if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
-    train()
+    return results

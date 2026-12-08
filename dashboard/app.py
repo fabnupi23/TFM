@@ -1,24 +1,64 @@
-import sys
-from pathlib import Path
+"""Streamlit dashboard (Spanish UI, used in the thesis defence).
 
-import streamlit as st
-import pandas as pd
-import numpy as np
-import requests
-import json
+Run with: ``streamlit run dashboard/app.py``. It talks to the API at ``IOT_API_URL``.
+"""
+
+import base64
 import io
-from PIL import Image
-from datetime import datetime
+import json
 
-from iot_anomaly.config import API_URL, FIGURES_DIR, METRICS_DIR, ensure_dirs
+import pandas as pd
+import requests
+import streamlit as st
+from PIL import Image
+
+from iot_anomaly import __version__
+from iot_anomaly.config import get_settings
 
 st.set_page_config(page_title="TFM IoT - Detección de Anomalías", layout="wide")
 
-API_BASE = API_URL.rstrip("/")
+settings = get_settings()
+API_BASE = settings.api_url.rstrip("/")
+TIMEOUT = 30  # seconds
+FIGURES_DIR = settings.figures_dir
+METRICS_DIR = settings.metrics_dir
+SENSOR_FIELDS = ["temperature", "vibration", "pressure", "current", "rpm"]
+EXAMPLES = {
+    "normal": {
+        "temperature": 70.5,
+        "vibration": 1.2,
+        "pressure": 100.2,
+        "current": 5.1,
+        "rpm": 1420.0,
+    },
+    "anomaly": {
+        "temperature": 95.0,
+        "vibration": 4.5,
+        "pressure": 92.0,
+        "current": 12.0,
+        "rpm": 1700.0,
+    },
+}
+
+
+def admin_headers():
+    key = settings.api_key.get_secret_value() if settings.api_key else None
+    return {"X-API-Key": key} if key else {}
+
+
+def b64_image(data):
+    return Image.open(io.BytesIO(base64.b64decode(data)))
+
+
+def load_example(kind):
+    for field, value in EXAMPLES[kind].items():
+        st.session_state[f"s_{field}"] = value
+
 
 if "api_available" not in st.session_state:
     st.session_state.api_available = False
     st.session_state.api_data = {}
+
 
 def check_api():
     try:
@@ -27,10 +67,11 @@ def check_api():
             st.session_state.api_available = True
             st.session_state.api_data = r.json()
             return True
-    except Exception:
-        pass
+    except requests.RequestException:
+        pass  # API unreachable: reported in the sidebar
     st.session_state.api_available = False
     return False
+
 
 st.sidebar.title("TFM IoT - Menú")
 st.sidebar.markdown("---")
@@ -40,12 +81,24 @@ if api_ok:
     st.sidebar.success("API conectada")
 else:
     st.sidebar.error("API no disponible")
-    st.sidebar.info("Para iniciar la API:\n```\ncd TFM_IoT_MVP\ncall run_api.bat\n```\nO:\n```\nuvicorn api.main:app --host 127.0.0.1 --port 8000\n```")
+    st.sidebar.info(
+        "Para iniciar la API:\n"
+        "```\nuvicorn iot_anomaly.api.main:app --port 8000\n```\n"
+        "O con Docker:\n```\ndocker compose up\n```"
+    )
 
-menu = st.sidebar.radio("Navegación", [
-    "Inicio", "Sensores", "Imagen térmica", "Fusión multimodal",
-    "Métricas", "Historial", "Arquitectura y limitaciones",
-])
+menu = st.sidebar.radio(
+    "Navegación",
+    [
+        "Inicio",
+        "Sensores",
+        "Imagen térmica",
+        "Fusión multimodal",
+        "Métricas",
+        "Historial",
+        "Arquitectura y limitaciones",
+    ],
+)
 
 if menu == "Inicio":
     st.title("Detección de anomalías IoT")
@@ -84,22 +137,30 @@ elif menu == "Sensores":
     with tab1:
         st.subheader("Valores de sensores")
         col1, col2, col3 = st.columns(3)
+        for field, value in EXAMPLES["normal"].items():
+            st.session_state.setdefault(f"s_{field}", value)
         with col1:
-            temp = st.number_input("Temperatura (°C)", 0.0, 200.0, 72.5)
-            vib = st.number_input("Vibración (mm/s)", 0.0, 50.0, 2.1)
+            temp = st.number_input("Temperatura (°C)", 0.0, 200.0, key="s_temperature")
+            vib = st.number_input("Vibración (mm/s)", 0.0, 50.0, key="s_vibration")
         with col2:
-            pres = st.number_input("Presión (kPa)", 0.0, 200.0, 101.3)
-            curr = st.number_input("Corriente (A)", 0.0, 50.0, 8.5)
+            pres = st.number_input("Presión (kPa)", 0.0, 200.0, key="s_pressure")
+            curr = st.number_input("Corriente (A)", 0.0, 50.0, key="s_current")
         with col3:
-            rpm = st.number_input("RPM", 0.0, 5000.0, 1450.0)
+            rpm = st.number_input("RPM", 0.0, 5000.0, key="s_rpm")
 
         col1b, col2b, col3b = st.columns(3)
         if col1b.button("Predecir"):
             if not api_ok:
                 st.error("API no disponible")
             else:
-                payload = {"temperature": temp, "vibration": vib, "pressure": pres, "current": curr, "rpm": rpm}
-                r = requests.post(f"{API_BASE}/predict/sensor", json=payload)
+                payload = {
+                    "temperature": temp,
+                    "vibration": vib,
+                    "pressure": pres,
+                    "current": curr,
+                    "rpm": rpm,
+                }
+                r = requests.post(f"{API_BASE}/predict/sensor", json=payload, timeout=TIMEOUT)
                 if r.status_code == 200:
                     result = r.json()
                     st.json(result)
@@ -111,21 +172,8 @@ elif menu == "Sensores":
                 else:
                     st.error(f"Error {r.status_code}: {r.text}")
 
-        if col2b.button("Ejemplo normal"):
-            st.session_state.ex_temp = 70.5
-            st.session_state.ex_vib = 1.2
-            st.session_state.ex_pres = 100.2
-            st.session_state.ex_curr = 5.1
-            st.session_state.ex_rpm = 1420
-            st.rerun()
-
-        if col3b.button("Ejemplo anómalo"):
-            st.session_state.ex_temp = 95.0
-            st.session_state.ex_vib = 4.5
-            st.session_state.ex_pres = 92.0
-            st.session_state.ex_curr = 12.0
-            st.session_state.ex_rpm = 1700
-            st.rerun()
+        col2b.button("Ejemplo normal", on_click=load_example, args=("normal",))
+        col3b.button("Ejemplo anómalo", on_click=load_example, args=("anomaly",))
 
     with tab2:
         st.subheader("Carga de CSV")
@@ -139,21 +187,24 @@ elif menu == "Sensores":
                 else:
                     results = []
                     for _, row in df_csv.iterrows():
-                        payload = {c: float(row[c]) for c in ["temperature", "vibration", "pressure", "current", "rpm"] if c in row}
-                        if len(payload) == 5:
-                            r = requests.post(f"{API_BASE}/predict/sensor", json=payload)
+                        payload = {c: float(row[c]) for c in SENSOR_FIELDS if c in row}
+                        if len(payload) == len(SENSOR_FIELDS):
+                            r = requests.post(
+                                f"{API_BASE}/predict/sensor", json=payload, timeout=TIMEOUT
+                            )
                             if r.status_code == 200:
                                 results.append(r.json())
                     if results:
-                        st.dataframe(pd.DataFrame(results))
+                        st.dataframe(pd.DataFrame(results).drop(columns=["input"], errors="ignore"))
                         anomaly_count = sum(1 for r in results if r["is_anomaly"])
                         st.info(f"{anomaly_count}/{len(results)} anomalías detectadas")
 
     with tab3:
         st.subheader("Series temporales")
-        if (Path(__file__).resolve().parent.parent / "data" / "raw" / "sensor_data.csv").exists():
-            df_vis = pd.read_csv(Path(__file__).resolve().parent.parent / "data" / "raw" / "sensor_data.csv")
-            col = st.selectbox("Variable", ["temperature", "vibration", "pressure", "current", "rpm"])
+        csv_path = settings.raw_dir / "sensor_data.csv"
+        if csv_path.exists():
+            df_vis = pd.read_csv(csv_path)
+            col = st.selectbox("Variable", SENSOR_FIELDS)
             fig_path = FIGURES_DIR / "sensor_timeseries.png"
             if fig_path.exists():
                 st.image(str(fig_path))
@@ -165,13 +216,15 @@ elif menu == "Imagen térmica":
 
     col1, col2 = st.columns(2)
     with col1:
-        uploaded_img = st.file_uploader("Cargar imagen térmica (PNG/JPG)", type=["png", "jpg", "jpeg"])
+        uploaded_img = st.file_uploader(
+            "Cargar imagen térmica (PNG/JPG)", type=["png", "jpg", "jpeg"]
+        )
         if uploaded_img is not None:
             st.image(uploaded_img, caption="Imagen cargada", width=200)
 
     with col2:
         st.subheader("Ejemplos")
-        thermal_dir = Path(__file__).resolve().parent.parent / "data" / "thermal"
+        thermal_dir = settings.thermal_dir
         if thermal_dir.exists():
             subset = st.selectbox("Tipo", ["test_normal", "test_anomaly"])
             img_dir = thermal_dir / subset
@@ -186,24 +239,22 @@ elif menu == "Imagen térmica":
             st.error("API no disponible")
         else:
             files = {"file": (uploaded_img.name, uploaded_img.getvalue(), uploaded_img.type)}
-            r = requests.post(f"{API_BASE}/predict/thermal", files=files)
+            r = requests.post(f"{API_BASE}/predict/thermal", files=files, timeout=TIMEOUT)
             if r.status_code == 200:
                 result = r.json()
-                st.json({k: v for k, v in result.items() if not k.endswith("_b64")})
+                st.json({k: v for k, v in result.items() if k != "images"})
                 score = result["thermal_score"]
                 if result["is_anomaly"]:
                     st.error(f"⚠️ ANOMALÍA TÉRMICA (score: {score:.3f})")
                 else:
                     st.success(f"✅ Imagen normal (score: {score:.3f})")
-                details = result.get("details", {})
-                if details.get("original_image_b64"):
-                    col1, col2, col3 = st.columns(3)
-                    orig = Image.open(io.BytesIO(__import__("base64").b64decode(details["original_image_b64"])))
-                    recon = Image.open(io.BytesIO(__import__("base64").b64decode(details["reconstruction_b64"])))
-                    diff = Image.open(io.BytesIO(__import__("base64").b64decode(details["difference_b64"])))
-                    col1.image(orig, caption="Original", width=150)
-                    col2.image(recon, caption="Reconstrucción", width=150)
-                    col3.image(diff, caption="Diferencia", width=150)
+                images = result["images"]
+                col1, col2, col3 = st.columns(3)
+                col1.image(b64_image(images["original_b64"]), caption="Original", width=150)
+                col2.image(
+                    b64_image(images["reconstruction_b64"]), caption="Reconstrucción", width=150
+                )
+                col3.image(b64_image(images["difference_b64"]), caption="Diferencia", width=150)
             else:
                 st.error(f"Error {r.status_code}: {r.text}")
 
@@ -241,7 +292,10 @@ elif menu == "Fusión multimodal":
         gt = st.slider("Umbral global", 0.0, 1.0, 0.5, 0.05)
 
     weight_sum = sw + tw
-    st.info(f"Suma de pesos: {weight_sum:.2f}" + (" ✅" if abs(weight_sum - 1.0) < 0.001 else " ⚠️ debe sumar 1"))
+    st.info(
+        f"Suma de pesos: {weight_sum:.2f}"
+        + (" ✅" if abs(weight_sum - 1.0) < 0.001 else " ⚠️ debe sumar 1")
+    )
 
     if st.button("Ejecutar fusión") and f_img is not None:
         if not api_ok:
@@ -251,18 +305,23 @@ elif menu == "Fusión multimodal":
         else:
             files = {"file": (f_img.name, f_img.getvalue(), f_img.type)}
             data = {
-                "temperature": f_temp, "vibration": f_vib, "pressure": f_pres,
-                "current": f_curr, "rpm": f_rpm,
-                "sensor_weight": sw, "thermal_weight": tw, "global_threshold": gt,
+                "temperature": f_temp,
+                "vibration": f_vib,
+                "pressure": f_pres,
+                "current": f_curr,
+                "rpm": f_rpm,
+                "sensor_weight": sw,
+                "thermal_weight": tw,
+                "global_threshold": gt,
             }
-            r = requests.post(f"{API_BASE}/predict/fusion", files=files, data=data)
+            r = requests.post(f"{API_BASE}/predict/fusion", files=files, data=data, timeout=TIMEOUT)
             if r.status_code == 200:
                 result = r.json()
                 if result["is_anomaly"]:
                     st.error(f"⚠️ ANOMALÍA GLOBAL (score: {result['global_score']:.3f})")
                 else:
                     st.success(f"✅ Operación normal (score: {result['global_score']:.3f})")
-                st.json({k: v for k, v in result.items() if k not in ("details", "sensor_details", "thermal_details")})
+                st.json({k: v for k, v in result.items() if k != "thermal_images"})
                 st.markdown(f"**Explicación:** {result.get('explanation', 'N/A')}")
             else:
                 st.error(f"Error {r.status_code}: {r.text}")
@@ -277,8 +336,7 @@ elif menu == "Métricas":
         st.subheader(model_name.replace("_", " ").title())
         json_path = METRICS_DIR / f"{model_name}.json"
         if json_path.exists():
-            with open(json_path) as f:
-                metrics = json.load(f)
+            metrics = json.loads(json_path.read_text(encoding="utf-8"))
             display = {k: v for k, v in metrics.items() if k != "confusion_matrix"}
             st.json(display)
         else:
@@ -291,29 +349,33 @@ elif menu == "Métricas":
         cols = st.columns(3)
         for i, f in enumerate(figs):
             with cols[i % 3]:
-                st.image(str(f), caption=f.name, use_container_width=True)
+                st.image(str(f), caption=f.name, width="stretch")
 
 elif menu == "Historial":
     st.title("Historial de predicciones")
 
     col1, col2 = st.columns([3, 1])
     with col2:
-        if st.button("Actualizar", use_container_width=True):
+        if st.button("Actualizar", width="stretch"):
             st.rerun()
-        if st.button("Eliminar todo", use_container_width=True, type="primary"):
-            if api_ok:
-                r = requests.delete(f"{API_BASE}/predictions")
-                if r.status_code == 200:
-                    st.success("Historial eliminado")
-                    st.rerun()
+        if st.button("Eliminar todo", width="stretch", type="primary") and api_ok:
+            r = requests.delete(f"{API_BASE}/predictions", headers=admin_headers(), timeout=TIMEOUT)
+            if r.status_code == 200:
+                st.success("Historial eliminado")
+                st.rerun()
+            else:
+                st.error(
+                    f"No autorizado ({r.status_code}): "
+                    "configure IOT_API_KEY en la API y en el dashboard"
+                )
 
     if api_ok:
-        r = requests.get(f"{API_BASE}/predictions")
+        r = requests.get(f"{API_BASE}/predictions", timeout=TIMEOUT)
         if r.status_code == 200:
             preds = r.json()
             if preds:
                 df_hist = pd.DataFrame(preds)
-                st.dataframe(df_hist, use_container_width=True)
+                st.dataframe(df_hist, width="stretch")
             else:
                 st.info("No hay predicciones en el historial")
     else:
@@ -325,7 +387,7 @@ elif menu == "Arquitectura y limitaciones":
     if arch_path.exists():
         st.image(str(arch_path), caption="Diagrama de arquitectura")
     else:
-        st.info("Diagrama de arquitectura no disponible. Ejecuta `python -m scripts.generate_architecture_diagram`")
+        st.info("Diagrama no disponible. Ejecuta `python scripts/generate_architecture_diagram.py`")
 
     st.subheader("Lo implementado")
     st.markdown("""
@@ -336,8 +398,10 @@ elif menu == "Arquitectura y limitaciones":
     - Fusión tardía multimodal configurable
     - API REST con FastAPI y documentación Swagger
     - Dashboard interactivo con Streamlit
-    - Persistencia en SQLite
-    - Pruebas unitarias y de integración
+    - Persistencia en SQLite (patrón repositorio)
+    - Umbrales calibrados sobre datos normales de validación
+    - Autenticación por API key en endpoints administrativos
+    - Pruebas unitarias y de integración, CI y Docker
     - Arquitectura modular y extensible
     """)
 
@@ -358,11 +422,11 @@ elif menu == "Arquitectura y limitaciones":
     - Kafka/Spark para streaming
     - MQTT para conectividad IoT
     - PostgreSQL para escalabilidad
-    - Autenticación y multi-usuario
+    - Autenticación de usuarios (OAuth2/JWT) y multi-usuario
     - Despliegue cloud
     - Sensores físicos reales
     - Modelos más avanzados (LSTM, Transformers)
     """)
 
 st.sidebar.markdown("---")
-st.sidebar.caption("TFM IoT MVP - v1.0.0")
+st.sidebar.caption(f"TFM IoT - v{__version__}")

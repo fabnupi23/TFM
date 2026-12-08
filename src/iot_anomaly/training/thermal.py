@@ -1,64 +1,82 @@
+"""Train and evaluate the thermal autoencoder."""
+
+from __future__ import annotations
+
 import logging
+from typing import Any
+
 import numpy as np
-from iot_anomaly.config import ensure_dirs
+
+from iot_anomaly import visualization as viz
+from iot_anomaly.config import Settings
 from iot_anomaly.data.thermal import generate_thermal_dataset, get_thermal_partitions
-from iot_anomaly.models.thermal import ThermalAnomalyDetector
 from iot_anomaly.evaluation import save_metrics
-from iot_anomaly.visualization import (plot_training_history, plot_error_distribution,
-                                plot_reconstruction_examples, plot_confusion_matrix,
-                                plot_roc_pr_curves)
+from iot_anomaly.models.thermal import ThermalAnomalyDetector
 
 logger = logging.getLogger(__name__)
 
-def train():
-    ensure_dirs()
-    logger.info("=== Starting thermal model training ===")
 
-    generate_thermal_dataset()
-    X_train, X_val, X_test, y_test = get_thermal_partitions()
-    logger.info(f"Thermal data: train={X_train.shape}, val={X_val.shape}, test={X_test.shape}")
+def train_thermal_model(
+    settings: Settings,
+    epochs: int = 15,
+    counts: dict[str, int] | None = None,
+    make_figures: bool = True,
+) -> dict[str, Any]:
+    """Generate thermal images, train the autoencoder on normal images and evaluate it."""
+    settings.ensure_dirs()
+    generate_thermal_dataset(settings.thermal_dir, seed=settings.random_seed, counts=counts)
+    X_train, X_val, X_test, y_test = get_thermal_partitions(settings.thermal_dir)
+    logger.info("Thermal data: train=%s val=%s test=%s", X_train.shape, X_val.shape, X_test.shape)
 
-    detector = ThermalAnomalyDetector()
-    history = detector.fit(X_train, X_val, epochs=15)
-    detector.save()
-
-    plot_training_history(history, name="thermal_training_history.png")
-
-    val_errors, _ = detector.reconstruction_error(X_val)
-    test_errors, X_pred = detector.reconstruction_error(X_test)
-
-    normal_test_idx = np.where(y_test == 0)[0]
-    anomaly_test_idx = np.where(y_test == 1)[0]
-    plot_error_distribution(
-        test_errors[normal_test_idx],
-        test_errors[anomaly_test_idx],
-        detector.threshold,
-        name="thermal_error_distribution.png",
-    )
+    detector = ThermalAnomalyDetector(
+        threshold_percentile=settings.threshold_percentile, random_state=settings.random_seed
+    ).fit(X_train, X_val, epochs=epochs)
+    detector.save(settings.thermal_model_path, settings.thermal_calibration_path)
 
     metrics = detector.evaluate(X_test, y_test)
-    save_metrics("thermal_autoencoder", metrics)
-    logger.info(f"Thermal metrics: {metrics}")
-
-    plot_confusion_matrix(
-        np.array(metrics["confusion_matrix"]),
-        ["Normal", "Anomalía"],
-        name="thermal_confusion_matrix.png",
-        title="Autoencoder - Matriz de confusión",
+    test_errors, X_pred = detector.reconstruction_error(X_test)
+    metrics["mean_reconstruction_error"] = float(np.mean(test_errors))
+    save_metrics(detector.name, metrics, settings.metrics_dir)
+    logger.info(
+        "%s: F1=%.3f precision=%.3f recall=%.3f ROC-AUC=%.3f",
+        detector.name,
+        metrics["f1"],
+        metrics["precision"],
+        metrics["recall"],
+        metrics["roc_auc"],
     )
 
-    n_show = min(5, len(X_test))
-    indices = list(range(n_show))
-    plot_reconstruction_examples(
-        X_test[indices], X_pred[indices], y_test[indices],
-        n=n_show, name="thermal_reconstruction_examples.png",
-    )
+    if make_figures:
+        out = settings.figures_dir
+        if detector.history is not None:
+            viz.plot_training_history(out, detector.history, name="thermal_training_history.png")
+        viz.plot_error_distribution(
+            out,
+            test_errors[y_test == 0],
+            test_errors[y_test == 1],
+            detector.threshold,
+            name="thermal_error_distribution.png",
+        )
+        viz.plot_confusion_matrix(
+            out,
+            np.array(metrics["confusion_matrix"]),
+            ["Normal", "Anomalía"],
+            name="thermal_confusion_matrix.png",
+            title="Autoencoder - Matriz de confusión",
+        )
+        # Show normal AND anomalous examples (the original only showed the first 5 = all normal).
+        n_normal = int((y_test == 0).sum())
+        idx = [0, 1, n_normal, n_normal + 1, n_normal + 2]
+        idx = [i for i in idx if i < len(X_test)]
+        viz.plot_reconstruction_examples(
+            out,
+            X_test[idx],
+            X_pred[idx],
+            y_test[idx],
+            n=len(idx),
+            name="thermal_reconstruction_examples.png",
+        )
+        scores = detector.predict_score(X_test)
+        viz.plot_roc_pr_curves(out, y_test, scores, name="thermal_roc_pr_curves.png")
 
-    scores, _ = detector.predict_score(X_test)
-    plot_roc_pr_curves(y_test, scores, name="thermal_roc_pr_curves.png")
-
-    logger.info("=== Thermal model training complete ===")
-
-if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
-    train()
+    return metrics

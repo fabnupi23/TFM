@@ -1,167 +1,131 @@
-import numpy as np
-import joblib
-from sklearn.ensemble import IsolationForest
-from sklearn.metrics import (accuracy_score, precision_score, recall_score, f1_score,
-                             roc_auc_score, confusion_matrix, average_precision_score)
-from iot_anomaly.config import RANDOM_SEED, MODELS_DIR, PROCESSED_DIR, ensure_dirs
+"""Detectors for tabular sensor telemetry."""
+
+from __future__ import annotations
+
 import logging
-import json
-import time
+from pathlib import Path
+from typing import Any, Self
+
+import joblib
+import numpy as np
+from sklearn.ensemble import IsolationForest
+from sklearn.preprocessing import StandardScaler
+
+from iot_anomaly.exceptions import ModelNotFittedError, ModelNotFoundError
+from iot_anomaly.models.base import CalibratedDetector, ScoreCalibrator
 
 logger = logging.getLogger(__name__)
 
-class SensorAnomalyDetector:
-    def __init__(self, contamination=0.05, random_state=RANDOM_SEED):
-        self.model = IsolationForest(
-            contamination=contamination,
-            random_state=random_state,
-            n_estimators=100,
-            bootstrap=False,
+_ARTIFACT_VERSION = 2
+
+
+class _ScaledDetector(CalibratedDetector):
+    """Common persistence/scaling logic for the sensor detectors."""
+
+    def __init__(self, threshold_percentile: float = 99.0) -> None:
+        super().__init__(threshold_percentile)
+        self.scaler: StandardScaler | None = None
+
+    def _scale(self, X: np.ndarray) -> np.ndarray:
+        if self.scaler is None:
+            raise ModelNotFittedError(f"{self.name} must be fitted or loaded before use")
+        scaled: np.ndarray = self.scaler.transform(np.asarray(X, dtype=np.float64))
+        return scaled
+
+    def fit(self, X_train_normal: np.ndarray, X_val_normal: np.ndarray) -> Self:
+        """Fit on normal training data and calibrate the threshold on normal validation data."""
+        self.scaler = StandardScaler().fit(X_train_normal)
+        self._fit_model(self._scale(X_train_normal))
+        calibrator = self.calibrate(X_val_normal)
+        logger.info(
+            "%s fitted: threshold=%.4f (p%.1f), scale=%.4f",
+            self.name,
+            calibrator.threshold,
+            calibrator.percentile,
+            calibrator.scale,
         )
-        self.threshold = None
-
-    def fit(self, X_train_normal):
-        self.model.fit(X_train_normal)
-        train_scores = self.model.decision_function(X_train_normal)
-        self.score_min = float(train_scores.min())
-        self.score_max = float(train_scores.max())
-        self.threshold = np.percentile(train_scores, 5)
-        logger.info(f"Trained IsolationForest, threshold={self.threshold:.4f}, score_range=[{self.score_min:.4f}, {self.score_max:.4f}]")
         return self
 
-    def set_threshold(self, threshold):
-        self.threshold = threshold
+    def _fit_model(self, X_scaled: np.ndarray) -> None:  # pragma: no cover - overridden
+        raise NotImplementedError
 
-    def decision_function(self, X):
-        return self.model.decision_function(X)
+    def _state(self) -> dict[str, Any]:  # pragma: no cover - overridden
+        raise NotImplementedError
 
-    def predict(self, X):
-        scores = self.decision_function(X)
-        normalized = 1 - (scores - self.score_min) / (self.score_max - self.score_min + 1e-10)
-        normalized = np.clip(normalized, 0, 1)
-        predictions = (normalized > 0.5).astype(int)
-        return predictions, normalized
+    def _restore(self, state: dict[str, Any]) -> None:  # pragma: no cover - overridden
+        raise NotImplementedError
 
-    def predict_score(self, X):
-        scores = self.decision_function(X)
-        normalized = 1 - (scores - self.score_min) / (self.score_max - self.score_min + 1e-10)
-        return np.clip(normalized, 0, 1)
+    def save(self, path: Path) -> None:
+        calibrator = self._require_calibrator()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        joblib.dump(
+            {
+                "version": _ARTIFACT_VERSION,
+                "name": self.name,
+                "scaler": self.scaler,
+                "calibrator": calibrator.to_dict(),
+                **self._state(),
+            },
+            path,
+        )
+        logger.info("Saved %s to %s", self.name, path)
 
-    def evaluate(self, X_test, y_test):
-        predictions, scores = self.predict(X_test)
-        metrics = {}
-        metrics["accuracy"] = float(accuracy_score(y_test, predictions))
-        metrics["precision"] = float(precision_score(y_test, predictions, zero_division=0))
-        metrics["recall"] = float(recall_score(y_test, predictions, zero_division=0))
-        metrics["f1"] = float(f1_score(y_test, predictions, zero_division=0))
-        cm = confusion_matrix(y_test, predictions)
-        metrics["confusion_matrix"] = cm.tolist()
-        tn, fp, fn, tp = cm.ravel()
-        metrics["false_positive_rate"] = float(fp / (fp + tn)) if (fp + tn) > 0 else 0.0
-        try:
-            metrics["roc_auc"] = float(roc_auc_score(y_test, scores))
-        except Exception:
-            metrics["roc_auc"] = None
-        try:
-            metrics["pr_auc"] = float(average_precision_score(y_test, scores))
-        except Exception:
-            metrics["pr_auc"] = None
-
-        latencies = []
-        for _ in range(100):
-            t0 = time.perf_counter()
-            _ = self.predict_score(X_test[:1])
-            latencies.append(time.perf_counter() - t0)
-        metrics["avg_latency_ms"] = float(np.mean(latencies) * 1000)
-
-        return metrics
-
-    def save(self, path=None):
-        if path is None:
-            path = MODELS_DIR / "sensor_model.joblib"
-        ensure_dirs()
-        joblib.dump({"model": self.model, "threshold": self.threshold,
-                      "score_min": self.score_min, "score_max": self.score_max}, path)
-        logger.info(f"Saved sensor model to {path}")
-
-    def load(self, path=None):
-        if path is None:
-            path = MODELS_DIR / "sensor_model.joblib"
+    def load(self, path: Path) -> Self:
+        """Load a trained artifact. Only load files produced by this project (pickle)."""
+        if not path.exists():
+            raise ModelNotFoundError(f"Model artifact not found: {path}")
         data = joblib.load(path)
-        self.model = data["model"]
-        self.threshold = data["threshold"]
-        self.score_min = data.get("score_min", -0.5)
-        self.score_max = data.get("score_max", 0.5)
-        logger.info(f"Loaded sensor model from {path}")
-
-
-class BaselineZScore:
-    def __init__(self):
-        self.means = None
-        self.stds = None
-        self.threshold = None
-
-    def fit(self, X_train_normal):
-        self.means = np.mean(X_train_normal, axis=0)
-        self.stds = np.std(X_train_normal, axis=0) + 1e-10
-        scores = self.decision_function(X_train_normal)
-        self.threshold = np.percentile(scores, 95)
-        logger.info(f"BaselineZScore trained, threshold={self.threshold:.4f}")
+        if data.get("version") != _ARTIFACT_VERSION or data.get("name") != self.name:
+            raise ModelNotFoundError(
+                f"Incompatible artifact {path}; retrain with `iot-anomaly-train`"
+            )
+        self.scaler = data["scaler"]
+        self.calibrator = ScoreCalibrator.from_dict(data["calibrator"])
+        self._restore(data)
+        logger.info("Loaded %s from %s", self.name, path)
         return self
 
-    def decision_function(self, X):
-        z = np.abs((X - self.means) / self.stds)
-        return np.max(z, axis=1)
 
-    def predict_score(self, X):
-        scores = self.decision_function(X)
-        normalized = scores / (scores.max() + 1e-10)
-        return np.clip(normalized, 0, 1)
+class SensorAnomalyDetector(_ScaledDetector):
+    """Isolation Forest trained only on normal operation (novelty detection)."""
 
-    def predict(self, X):
-        scores = self.decision_function(X)
-        normalized = self.predict_score(X)
-        predictions = (scores > self.threshold).astype(int)
-        return predictions, normalized
+    name = "isolation_forest"
 
-    def evaluate(self, X_test, y_test):
-        predictions, scores = self.predict(X_test)
-        metrics = {}
-        metrics["accuracy"] = float(accuracy_score(y_test, predictions))
-        metrics["precision"] = float(precision_score(y_test, predictions, zero_division=0))
-        metrics["recall"] = float(recall_score(y_test, predictions, zero_division=0))
-        metrics["f1"] = float(f1_score(y_test, predictions, zero_division=0))
-        cm = confusion_matrix(y_test, predictions)
-        metrics["confusion_matrix"] = cm.tolist()
-        tn, fp, fn, tp = cm.ravel()
-        metrics["false_positive_rate"] = float(fp / (fp + tn)) if (fp + tn) > 0 else 0.0
-        try:
-            metrics["roc_auc"] = float(roc_auc_score(y_test, scores))
-        except Exception:
-            metrics["roc_auc"] = None
-        try:
-            metrics["pr_auc"] = float(average_precision_score(y_test, scores))
-        except Exception:
-            metrics["pr_auc"] = None
-        latencies = []
-        for _ in range(100):
-            t0 = time.perf_counter()
-            _ = self.predict_score(X_test[:1])
-            latencies.append(time.perf_counter() - t0)
-        metrics["avg_latency_ms"] = float(np.mean(latencies) * 1000)
-        return metrics
+    def __init__(
+        self, threshold_percentile: float = 99.0, n_estimators: int = 100, random_state: int = 42
+    ) -> None:
+        super().__init__(threshold_percentile)
+        self.model = IsolationForest(
+            n_estimators=n_estimators, random_state=random_state, bootstrap=False
+        )
 
-    def save(self, path=None):
-        if path is None:
-            path = MODELS_DIR / "baseline_model.joblib"
-        ensure_dirs()
-        joblib.dump({"means": self.means, "stds": self.stds, "threshold": self.threshold}, path)
-        logger.info(f"Saved baseline model to {path}")
+    def _fit_model(self, X_scaled: np.ndarray) -> None:
+        self.model.fit(X_scaled)
 
-    def load(self, path=None):
-        if path is None:
-            path = MODELS_DIR / "baseline_model.joblib"
-        data = joblib.load(path)
-        self.means = data["means"]
-        self.stds = data["stds"]
-        self.threshold = data["threshold"]
+    def raw_score(self, X: np.ndarray) -> np.ndarray:
+        # score_samples is higher for normal points -> negate.
+        return np.asarray(-self.model.score_samples(self._scale(X)))
+
+    def _state(self) -> dict[str, Any]:
+        return {"model": self.model}
+
+    def _restore(self, state: dict[str, Any]) -> None:
+        self.model = state["model"]
+
+
+class BaselineZScore(_ScaledDetector):
+    """Baseline: maximum absolute z-score across the sensor channels."""
+
+    name = "baseline_zscore"
+
+    def _fit_model(self, X_scaled: np.ndarray) -> None:
+        """Nothing to learn beyond the scaler (mean/std of normal data)."""
+
+    def raw_score(self, X: np.ndarray) -> np.ndarray:
+        return np.asarray(np.max(np.abs(self._scale(X)), axis=1))
+
+    def _state(self) -> dict[str, Any]:
+        return {}
+
+    def _restore(self, state: dict[str, Any]) -> None:
+        """Stateless beyond the scaler."""

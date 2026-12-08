@@ -1,38 +1,52 @@
+"""Figures for the training report (labels in Spanish: they are used in the thesis)."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
-from pathlib import Path
-from iot_anomaly.config import FIGURES_DIR, ensure_dirs
-import logging
+from sklearn.metrics import auc, precision_recall_curve, roc_curve
+
+from iot_anomaly.data.sensor import SENSOR_COLUMNS
 
 logger = logging.getLogger(__name__)
 
 plt.rcParams["figure.dpi"] = 120
 
-def save_figure(fig, name):
-    ensure_dirs()
-    path = FIGURES_DIR / name
-    fig.savefig(path, bbox_inches="tight", dpi=200)
-    plt.close(fig)
-    logger.info(f"Saved figure to {path}")
 
-def plot_sensor_timeseries(df, name="sensor_timeseries.png"):
+def save_figure(fig: Any, out_dir: Path, name: str) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / name
+    fig.savefig(path, bbox_inches="tight", dpi=150)
+    plt.close(fig)
+    logger.info("Saved figure to %s", path)
+    return path
+
+
+def plot_sensor_timeseries(out_dir: Path, df, name="sensor_timeseries.png"):
     fig, axes = plt.subplots(5, 1, figsize=(12, 10), sharex=True)
-    cols = ["temperature", "vibration", "pressure", "current", "rpm"]
-    for ax, col in zip(axes, cols):
+    cols = SENSOR_COLUMNS
+    for ax, col in zip(axes, cols, strict=True):
         colors = df["label"].map({0: "blue", 1: "red"})
         ax.scatter(range(len(df)), df[col], c=colors, s=2, alpha=0.6)
         ax.set_ylabel(col)
         ax.grid(True, alpha=0.3)
     axes[-1].set_xlabel("Muestra")
     fig.suptitle("Series temporales de sensores (azul=normal, rojo=anomalía)")
-    save_figure(fig, name)
+    return save_figure(fig, out_dir, name)
 
-def plot_confusion_matrix(cm, class_names, name="confusion_matrix.png", title="Matriz de confusión"):
+
+def plot_confusion_matrix(
+    out_dir: Path, cm, class_names, name="confusion_matrix.png", title="Matriz de confusión"
+):
     fig, ax = plt.subplots(figsize=(5, 4))
-    im = ax.imshow(cm, interpolation="nearest", cmap=plt.cm.Blues)
+    ax.imshow(cm, interpolation="nearest", cmap=plt.cm.Blues)
     ax.set_title(title)
     ax.set_xticks(range(len(class_names)))
     ax.set_yticks(range(len(class_names)))
@@ -43,20 +57,26 @@ def plot_confusion_matrix(cm, class_names, name="confusion_matrix.png", title="M
             ax.text(j, i, str(cm[i, j]), ha="center", va="center")
     ax.set_ylabel("Real")
     ax.set_xlabel("Predicción")
-    save_figure(fig, name)
+    return save_figure(fig, out_dir, name)
 
-def plot_score_distribution(scores_normal, scores_anomaly, name="score_distribution.png"):
+
+def plot_score_distribution(
+    out_dir: Path, scores_normal, scores_anomaly, name="score_distribution.png"
+):
     fig, ax = plt.subplots(figsize=(8, 4))
-    ax.hist(scores_normal, bins=30, alpha=0.6, label="Normal", color="blue")
-    ax.hist(scores_anomaly, bins=30, alpha=0.6, label="Anomalía", color="red")
-    ax.set_xlabel("Score normalizado")
+    bins = np.linspace(0, 1, 41).tolist()
+    ax.hist(scores_normal, bins=bins, alpha=0.6, label="Normal", color="blue")
+    ax.hist(scores_anomaly, bins=bins, alpha=0.6, label="Anomalía", color="red")
+    ax.axvline(0.5, color="green", linestyle="--", label="Umbral calibrado (0.5)")
+    ax.set_xlabel("Score calibrado")
     ax.set_ylabel("Frecuencia")
     ax.set_title("Distribución de scores")
     ax.legend()
     ax.grid(True, alpha=0.3)
-    save_figure(fig, name)
+    return save_figure(fig, out_dir, name)
 
-def plot_anomalies_over_time(y_true, scores, name="anomalies_over_time.png"):
+
+def plot_anomalies_over_time(out_dir: Path, y_true, scores, name="anomalies_over_time.png"):
     fig, ax = plt.subplots(figsize=(12, 3))
     ax.plot(scores, color="black", alpha=0.7, linewidth=0.5)
     anomaly_idx = np.where(y_true == 1)[0]
@@ -66,26 +86,27 @@ def plot_anomalies_over_time(y_true, scores, name="anomalies_over_time.png"):
     ax.set_title("Anomalías en el tiempo")
     ax.legend()
     ax.grid(True, alpha=0.3)
-    save_figure(fig, name)
+    return save_figure(fig, out_dir, name)
 
-def plot_comparison_variables(X_test, y_test, scaler, name="comparison_variables.png"):
-    X_orig = scaler.inverse_transform(X_test)
-    cols = ["temperature", "vibration", "pressure", "current", "rpm"]
+
+def plot_comparison_variables(out_dir: Path, X_test, y_test, name="comparison_variables.png"):
+    X_orig = X_test
+    cols = SENSOR_COLUMNS
     fig, axes = plt.subplots(2, 3, figsize=(12, 6))
     axes = axes.flatten()
     for i, col in enumerate(cols):
         normal_vals = X_orig[y_test == 0, i]
         anomaly_vals = X_orig[y_test == 1, i]
-        bp = axes[i].boxplot([normal_vals, anomaly_vals])
+        axes[i].boxplot([normal_vals, anomaly_vals])
         axes[i].set_xticklabels(["Normal", "Anomalía"])
         axes[i].set_ylabel(col)
         axes[i].grid(True, alpha=0.3)
     axes[-1].axis("off")
     fig.suptitle("Comparación de variables: normal vs anomalía")
-    save_figure(fig, name)
+    return save_figure(fig, out_dir, name)
 
-def plot_roc_pr_curves(y_true, scores, name="roc_pr_curves.png"):
-    from sklearn.metrics import roc_curve, precision_recall_curve, auc
+
+def plot_roc_pr_curves(out_dir: Path, y_true, scores, name="roc_pr_curves.png"):
     fpr, tpr, _ = roc_curve(y_true, scores)
     precision, recall, _ = precision_recall_curve(y_true, scores)
     roc_auc = auc(fpr, tpr)
@@ -107,9 +128,10 @@ def plot_roc_pr_curves(y_true, scores, name="roc_pr_curves.png"):
     ax2.legend()
     ax2.grid(True, alpha=0.3)
 
-    save_figure(fig, name)
+    return save_figure(fig, out_dir, name)
 
-def plot_training_history(history, name="training_history.png"):
+
+def plot_training_history(out_dir: Path, history, name="training_history.png"):
     fig, ax = plt.subplots(figsize=(8, 4))
     ax.plot(history.history["loss"], label="Entrenamiento")
     ax.plot(history.history["val_loss"], label="Validación")
@@ -118,9 +140,12 @@ def plot_training_history(history, name="training_history.png"):
     ax.set_title("Pérdida del autoencoder")
     ax.legend()
     ax.grid(True, alpha=0.3)
-    save_figure(fig, name)
+    return save_figure(fig, out_dir, name)
 
-def plot_error_distribution(errors_normal, errors_anomaly, threshold, name="error_distribution.png"):
+
+def plot_error_distribution(
+    out_dir: Path, errors_normal, errors_anomaly, threshold, name="error_distribution.png"
+):
     fig, ax = plt.subplots(figsize=(8, 4))
     ax.hist(errors_normal, bins=30, alpha=0.6, label="Normal", color="blue")
     ax.hist(errors_anomaly, bins=30, alpha=0.6, label="Anomalía", color="red")
@@ -130,9 +155,12 @@ def plot_error_distribution(errors_normal, errors_anomaly, threshold, name="erro
     ax.set_title("Distribución de errores de reconstrucción")
     ax.legend()
     ax.grid(True, alpha=0.3)
-    save_figure(fig, name)
+    return save_figure(fig, out_dir, name)
 
-def plot_reconstruction_examples(X_original, X_reconstructed, y_true, n=5, name="reconstruction_examples.png"):
+
+def plot_reconstruction_examples(
+    out_dir: Path, X_original, X_reconstructed, y_true, n=5, name="reconstruction_examples.png"
+):
     fig, axes = plt.subplots(3, n, figsize=(2 * n, 6))
     for i in range(n):
         axes[0, i].imshow(X_original[i].squeeze(), cmap="hot", vmin=0, vmax=1)
@@ -146,11 +174,12 @@ def plot_reconstruction_examples(X_original, X_reconstructed, y_true, n=5, name=
         axes[2, i].set_title(f"Error={diff.mean():.4f}")
         axes[2, i].axis("off")
     fig.suptitle("Reconstrucción térmica: original, reconstruida y error")
-    save_figure(fig, name)
+    return save_figure(fig, out_dir, name)
 
-def plot_sensor_comparison_histogram(X_test, y_test, scaler, name="sensor_histograms.png"):
-    X_orig = scaler.inverse_transform(X_test)
-    cols = ["temperature", "vibration", "pressure", "current", "rpm"]
+
+def plot_sensor_comparison_histogram(out_dir: Path, X_test, y_test, name="sensor_histograms.png"):
+    X_orig = X_test
+    cols = SENSOR_COLUMNS
     fig, axes = plt.subplots(2, 3, figsize=(12, 6))
     axes = axes.flatten()
     for i, col in enumerate(cols):
@@ -164,4 +193,4 @@ def plot_sensor_comparison_histogram(X_test, y_test, scaler, name="sensor_histog
         axes[i].grid(True, alpha=0.3)
     axes[-1].axis("off")
     fig.suptitle("Distribución de variables: normal vs anomalía")
-    save_figure(fig, name)
+    return save_figure(fig, out_dir, name)

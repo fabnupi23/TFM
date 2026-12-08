@@ -1,16 +1,20 @@
-import logging
-import sys
-from iot_anomaly.config import ensure_dirs
-from iot_anomaly.data.thermal import generate_thermal_dataset
+"""Generate the synthetic thermal image dataset into ``data/thermal/``."""
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+import logging
+
+from iot_anomaly.config import get_settings
+from iot_anomaly.data.thermal import generate_thermal_dataset
+from iot_anomaly.logging_config import setup_logging
+
 logger = logging.getLogger(__name__)
 
-def main():
-    ensure_dirs()
-    logger.info("Generating thermal data...")
-    generate_thermal_dataset()
-    logger.info("Thermal images generated")
+
+def main() -> None:
+    settings = get_settings()
+    setup_logging(settings.log_level)
+    generate_thermal_dataset(settings.thermal_dir, seed=settings.random_seed)
+    logger.info("Thermal images generated in %s", settings.thermal_dir)
+
 
 if __name__ == "__main__":
     main()

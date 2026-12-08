@@ -1,22 +1,30 @@
 {
-  "accuracy": 0.675,
-  "precision": 1.0,
-  "recall": 0.35,
-  "f1": 0.5185185185185185,
+  "accuracy": 0.99,
+  "precision": 0.9803921568627451,
+  "recall": 1.0,
+  "f1": 0.9900990099009901,
+  "false_positive_rate": 0.02,
   "confusion_matrix": [
     [
-      100,
-      0
+      98,
+      2
     ],
     [
-      65,
-      35
+      0,
+      100
     ]
   ],
-  "false_positive_rate": 0.0,
   "roc_auc": 1.0,
   "pr_auc": 1.0,
-  "mean_reconstruction_error": 0.0016125071560963988,
-  "threshold": 0.00047219102270901203,
-  "avg_latency_ms": 39.680976000381634
+  "n_samples": 200,
+  "n_anomalies": 100,
+  "tp": 100,
+  "fp": 2,
+  "tn": 98,
+  "fn": 0,
+  "model": "thermal_autoencoder",
+  "threshold_raw": 0.00046599380584666505,
+  "threshold_percentile": 99.0,
+  "avg_latency_ms": 29.462612005881965,
+  "mean_reconstruction_error": 0.0016834128629125188
 }

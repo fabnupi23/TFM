@@ -1,142 +1,127 @@
-import numpy as np
+"""Convolutional autoencoder for thermal images."""
+
+from __future__ import annotations
+
 import json
-import time
 import logging
-from pathlib import Path
 import os
+from pathlib import Path
+from typing import Any
 
-os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
-os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
 
+import numpy as np
 import tensorflow as tf
 from tensorflow import keras
 from tensorflow.keras import layers
 
-from iot_anomaly.config import RANDOM_SEED, MODELS_DIR, ensure_dirs
-
-tf.random.set_seed(RANDOM_SEED)
-np.random.seed(RANDOM_SEED)
+from iot_anomaly.data.thermal import IMAGE_SIZE
+from iot_anomaly.exceptions import ModelNotFittedError, ModelNotFoundError
+from iot_anomaly.models.base import CalibratedDetector, ScoreCalibrator
 
 logger = logging.getLogger(__name__)
 
-def build_autoencoder(input_shape=(32, 32, 1)):
-    model = keras.Sequential([
-        layers.Input(shape=input_shape),
-        layers.Conv2D(16, 3, activation="relu", padding="same"),
-        layers.MaxPooling2D(2, padding="same"),
-        layers.Conv2D(8, 3, activation="relu", padding="same"),
-        layers.MaxPooling2D(2, padding="same"),
-        layers.Conv2D(8, 3, activation="relu", padding="same"),
-        layers.UpSampling2D(2),
-        layers.Conv2D(8, 3, activation="relu", padding="same"),
-        layers.UpSampling2D(2),
-        layers.Conv2D(16, 3, activation="relu", padding="same"),
-        layers.Conv2D(1, 3, activation="sigmoid", padding="same"),
-    ])
+INPUT_SHAPE = (IMAGE_SIZE, IMAGE_SIZE, 1)
+
+
+def build_autoencoder(input_shape: tuple[int, int, int] = INPUT_SHAPE) -> keras.Model:
+    """Small convolutional autoencoder (32x32 -> 8x8x8 bottleneck -> 32x32)."""
+    model = keras.Sequential(
+        [
+            layers.Input(shape=input_shape),
+            layers.Conv2D(16, 3, activation="relu", padding="same"),
+            layers.MaxPooling2D(2, padding="same"),
+            layers.Conv2D(8, 3, activation="relu", padding="same"),
+            layers.MaxPooling2D(2, padding="same"),
+            layers.Conv2D(8, 3, activation="relu", padding="same"),
+            layers.UpSampling2D(2),
+            layers.Conv2D(8, 3, activation="relu", padding="same"),
+            layers.UpSampling2D(2),
+            layers.Conv2D(16, 3, activation="relu", padding="same"),
+            layers.Conv2D(1, 3, activation="sigmoid", padding="same"),
+        ]
+    )
     model.compile(optimizer="adam", loss="mse")
     return model
 
-class ThermalAnomalyDetector:
-    def __init__(self):
-        self.model = None
-        self.threshold = None
-        self.history = None
-        self.input_shape = (32, 32, 1)
 
-    def build(self):
-        self.model = build_autoencoder(self.input_shape)
-        logger.info("Built thermal autoencoder")
+class ThermalAnomalyDetector(CalibratedDetector):
+    """Reconstruction-error detector: normal images are reconstructed well."""
 
-    def fit(self, X_train, X_val, epochs=15, batch_size=16):
+    name = "thermal_autoencoder"
+
+    def __init__(self, threshold_percentile: float = 99.0, random_state: int = 42) -> None:
+        super().__init__(threshold_percentile)
+        self.random_state = random_state
+        self.model: keras.Model | None = None
+        self.history: keras.callbacks.History | None = None
+
+    def _require_model(self) -> keras.Model:
         if self.model is None:
-            self.build()
-        callbacks = [
-            keras.callbacks.EarlyStopping(
-                monitor="val_loss", patience=5, restore_best_weights=True
-            )
-        ]
+            raise ModelNotFittedError(f"{self.name} must be fitted or loaded before use")
+        return self.model
+
+    def fit(
+        self,
+        X_train: np.ndarray,
+        X_val: np.ndarray,
+        epochs: int = 15,
+        batch_size: int = 16,
+        verbose: int = 0,
+    ) -> ThermalAnomalyDetector:
+        """Train on normal images; calibrate the threshold on normal validation images."""
+        keras.utils.set_random_seed(self.random_state)
+        self.model = build_autoencoder()
+        early_stop = keras.callbacks.EarlyStopping(
+            monitor="val_loss", patience=5, restore_best_weights=True
+        )
         self.history = self.model.fit(
-            X_train, X_train,
+            X_train,
+            X_train,
             validation_data=(X_val, X_val),
             epochs=epochs,
             batch_size=batch_size,
-            callbacks=callbacks,
-            verbose=1,
+            callbacks=[early_stop],
+            verbose=verbose,
         )
-        val_errors = np.mean(np.square(X_val - self.model.predict(X_val, verbose=0)), axis=(1, 2, 3))
-        self.threshold = float(np.percentile(val_errors, 95))
-        logger.info(f"Trained autoencoder, threshold={self.threshold:.6f}")
-        return self.history
+        calibrator = self.calibrate(X_val)
+        logger.info(
+            "%s fitted: threshold=%.6f (p%.1f)",
+            self.name,
+            calibrator.threshold,
+            calibrator.percentile,
+        )
+        return self
 
-    def reconstruct(self, X):
-        return self.model.predict(X, verbose=0)
+    def reconstruct(self, X: np.ndarray) -> np.ndarray:
+        model = self._require_model()
+        return np.asarray(model(tf.convert_to_tensor(X, dtype=tf.float32), training=False))
 
-    def reconstruction_error(self, X):
+    def reconstruction_error(self, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Return per-image MSE and the reconstructions."""
         X_pred = self.reconstruct(X)
-        errors = np.mean(np.square(X - X_pred), axis=(1, 2, 3))
-        return errors, X_pred
+        errors = np.mean(np.square(np.asarray(X, dtype=np.float32) - X_pred), axis=(1, 2, 3))
+        return errors.astype(np.float64), X_pred
 
-    def predict_score(self, X):
+    def raw_score(self, X: np.ndarray) -> np.ndarray:
         errors, _ = self.reconstruction_error(X)
-        normalized = errors / (errors.max() + 1e-10)
-        return np.clip(normalized, 0, 1), errors
+        return errors
 
-    def predict(self, X):
-        scores, errors = self.predict_score(X)
-        predictions = (scores > 0.5).astype(int)
-        return predictions, scores, errors
+    def save(self, model_path: Path, calibration_path: Path) -> None:
+        model = self._require_model()
+        calibrator = self._require_calibrator()
+        model_path.parent.mkdir(parents=True, exist_ok=True)
+        model.save(model_path)
+        calibration_path.write_text(json.dumps(calibrator.to_dict(), indent=2), encoding="utf-8")
+        logger.info("Saved %s to %s", self.name, model_path)
 
-    def evaluate(self, X_test, y_test):
-        predictions, scores, errors = self.predict(X_test)
-        from sklearn.metrics import (accuracy_score, precision_score, recall_score, f1_score,
-                                     roc_auc_score, confusion_matrix, average_precision_score)
-        metrics = {}
-        metrics["accuracy"] = float(accuracy_score(y_test, predictions))
-        metrics["precision"] = float(precision_score(y_test, predictions, zero_division=0))
-        metrics["recall"] = float(recall_score(y_test, predictions, zero_division=0))
-        metrics["f1"] = float(f1_score(y_test, predictions, zero_division=0))
-        cm = confusion_matrix(y_test, predictions)
-        metrics["confusion_matrix"] = cm.tolist()
-        tn, fp, fn, tp = cm.ravel()
-        metrics["false_positive_rate"] = float(fp / (fp + tn)) if (fp + tn) > 0 else 0.0
-        try:
-            metrics["roc_auc"] = float(roc_auc_score(y_test, scores))
-        except Exception:
-            metrics["roc_auc"] = None
-        try:
-            metrics["pr_auc"] = float(average_precision_score(y_test, scores))
-        except Exception:
-            metrics["pr_auc"] = None
-        metrics["mean_reconstruction_error"] = float(np.mean(errors))
-        metrics["threshold"] = self.threshold
-
-        latencies = []
-        for _ in range(50):
-            t0 = time.perf_counter()
-            _ = self.predict_score(X_test[:1])
-            latencies.append(time.perf_counter() - t0)
-        metrics["avg_latency_ms"] = float(np.mean(latencies) * 1000)
-
-        return metrics
-
-    def save(self, model_path=None, threshold_path=None):
-        if model_path is None:
-            model_path = MODELS_DIR / "thermal_model.keras"
-        if threshold_path is None:
-            threshold_path = MODELS_DIR / "thermal_threshold.json"
-        ensure_dirs()
-        self.model.save(model_path)
-        with open(threshold_path, "w") as f:
-            json.dump({"threshold": self.threshold}, f)
-        logger.info(f"Saved thermal model to {model_path}")
-
-    def load(self, model_path=None, threshold_path=None):
-        if model_path is None:
-            model_path = MODELS_DIR / "thermal_model.keras"
-        if threshold_path is None:
-            threshold_path = MODELS_DIR / "thermal_threshold.json"
+    def load(self, model_path: Path, calibration_path: Path) -> ThermalAnomalyDetector:
+        for path in (model_path, calibration_path):
+            if not path.exists():
+                raise ModelNotFoundError(f"Model artifact not found: {path}")
         self.model = keras.models.load_model(model_path)
-        with open(threshold_path) as f:
-            data = json.load(f)
-        self.threshold = data["threshold"]
-        logger.info(f"Loaded thermal model from {model_path}")
+        data: dict[str, Any] = json.loads(calibration_path.read_text(encoding="utf-8"))
+        self.calibrator = ScoreCalibrator.from_dict(data)
+        logger.info("Loaded %s from %s", self.name, model_path)
+        return self
